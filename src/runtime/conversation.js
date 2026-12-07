@@ -3,8 +3,8 @@
 // arrives mid-turn is steered into it, and an idle session closes until it
 // is needed.
 import { choicesOf, errorText, observationsOf, optionOf, steerPrompt, stepOf, tierOf } from "../acp/protocol.js";
-import { agentMode, CLOSE_TIMEOUT_MS, IDLE_MS, MODES, START_TIMEOUT_MS, TITLE } from "../constants.js";
-import { sessionShape } from "../config.js";
+import { agentMode, CLOSE_TIMEOUT_MS, FALLBACK_MODE, IDLE_MS, MODES, START_TIMEOUT_MS, TITLE } from "../constants.js";
+import { sameShape, sessionShape } from "../config.js";
 
 export const STOPPED = Object.freeze({ ok: true, stopped: true });
 /** How long a reset waits for a cancelled turn to end before closing. */
@@ -23,6 +23,25 @@ That was declined: you are in plan mode, and nothing may change. Don't try it ag
 </plan-mode>`;
 /** A turn's prompt text, with the plan note in Plan. */
 export const turnText = (text, mode) => (mode === "plan" ? `${text}\n\n${PLAN_NOTE}` : text);
+/** Buzz's system prompt again, for a session shown an earlier one: Buzz
+ * builds it again before each turn (memory, team, instructions and the
+ * owner's sections change), and Antigravity takes one only as a session
+ * opens. */
+export const systemUpdate = (system) => `<system-prompt-update>
+Buzz's system prompt for you changed. It replaces the one you were given when this session began:
+
+${system}
+</system-prompt-update>`;
+/** A short, stable fingerprint of a text (FNV-1a), to tell whether a
+ * session has seen it without keeping it. */
+export function fingerprint(text) {
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < text.length; index += 1) {
+    hash ^= text.charCodeAt(index);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return `${text.length}:${(hash >>> 0).toString(36)}`;
+}
 /** Updates that come with a session, not from a turn Antigravity began. */
 const AMBIENT = new Set(["available_commands_update", "current_mode_update", "config_option_update", "usage_update"]);
 
@@ -38,16 +57,19 @@ export function sessionParams(cwd, mcp, system) {
 }
 
 /** Sets a session's options where they differ from `wanted`
- * (`[category, value, synced]`). An option the session lacks, or a value it
- * does not offer, is left alone, except a synced one, which stops the turn
- * (NIP-AP: never replace a synced setting with a default). Returns the
- * session's options after. */
+ * (`[category, value, synced, fallback?]`). A value the session does not
+ * offer gives way to its fallback when it offers that. An option the session
+ * lacks, or a value it does not offer, is left alone, except a synced one,
+ * which stops the turn (NIP-AP: never replace a synced setting with a
+ * default). Returns the session's options after. */
 export async function applyOptions(connection, sessionId, configOptions, wanted) {
   let options = configOptions;
-  for (const [category, value, synced] of wanted) {
+  for (const [category, asked, synced, fallback] of wanted) {
     const option = optionOf(options, category);
+    const offered = (choice) => choicesOf(option?.options).some((item) => item.value === choice);
+    const value = asked && !offered(asked) && fallback && offered(fallback) ? fallback : asked;
     if (!option || !value || option.currentValue === value) continue;
-    if (!choicesOf(option.options).some((choice) => choice.value === value)) {
+    if (!offered(value)) {
       if (synced)
         throw new Error(
           `This agent's synced ${category === "thought_level" ? "thinking" : category} "${value}" isn't offered by ${TITLE}. Change it in Settings.`,
@@ -69,13 +91,16 @@ export async function applyOptions(connection, sessionId, configOptions, wanted)
 /** The options a turn runs with: a per-message pick, else the agent's own
  * setting, else this device's default, else the session's own. Only a value
  * the agent's synced settings chose counts as synced. */
-export function wantedOptions(delivery, settings, defaults, session = {}) {
+export function wantedOptions(delivery, settings, defaults, session = {}, pick = undefined) {
   const synced = delivery.synced ?? {};
   const effective = defaults.effective(settings);
-  const model = delivery.model || (effective.model === "default" ? session.model : effective.model);
-  const effort = delivery.effort || (delivery.model ? "" : effective.effort === "default" ? "" : effective.effort);
+  // A model route's pick, else the message's own, else the agent's.
+  const picked = pick?.model || delivery.model;
+  const model = picked || (effective.model === "default" ? session.model : effective.model);
+  const effort = pick?.effort || delivery.effort || (picked ? "" : effective.effort === "default" ? "" : effective.effort);
   return [
-    ["mode", agentMode(settings.mode), "mode" in synced],
+    // Gemini Enterprise offers no Auto: it runs as Accept edits there.
+    ["mode", agentMode(settings.mode), "mode" in synced, FALLBACK_MODE],
     ["model", model, !delivery.model && Boolean(settings.model) && "model" in synced],
     // A model takes the thinking level asked for, else the one it started on.
     ["thought_level", effort || session.effort, !delivery.effort && Boolean(settings.effort) && "effort" in synced],
@@ -215,7 +240,14 @@ export class Conversation {
       prompt.restore();
       return false;
     }
+    // A wake no longer wanted is dropped, as at any other hand-over.
+    if (delivery.current && !delivery.current()) {
+      prompt.restore();
+      delivery.ignored?.();
+      return true;
+    }
     const text = turnText(steerPrompt(prompt.text), this.mode);
+    delivery.accepted?.();
     turn.request = this.connection.request("session/prompt", {
       sessionId: this.record.sessionId,
       prompt: [{ type: "text", text }],
@@ -226,7 +258,7 @@ export class Conversation {
     turn.latest?.superseded?.();
     turn.receipts.push(delivery);
     turn.step = "";
-    delivery.acknowledged?.();
+    delivery.acknowledged?.({ steering: true });
     delivery.workingUntil(turn.done);
     delivery.interruptible?.(async () => this.stop());
     return true;
@@ -281,53 +313,70 @@ export class Conversation {
 
   async runTurn(item, retried = false) {
     const { delivery, conversation, settings } = item;
-    await this.open(delivery, conversation, settings);
+    // On a model route, the route picks this turn's model and thinking.
+    const pick = delivery.route ? await delivery.route() : undefined;
+    if (delivery.route && !pick) return STOPPED;
+    const system = await this.open(delivery, conversation, settings);
     if (item.stopped) return STOPPED;
     this.options = await applyOptions(
       this.connection,
       this.record.sessionId,
       this.options,
-      wantedOptions(delivery, settings, this.agent.defaults, this.started),
+      wantedOptions(delivery, settings, this.agent.defaults, this.started, pick),
     );
     this.mode = settings.mode;
     if (item.stopped) return STOPPED;
-    const before = this.record.cursor;
+    const before = { cursor: this.record.cursor, system: this.record.system };
     const prompt = await this.agent.kit.turnPrompt(delivery, conversation, this.cursorOption());
     if (item.stopped) {
       prompt.restore();
       return STOPPED;
     }
+    // A session that was shown another system prompt is given this one.
+    const seen = fingerprint(system);
+    const update = !this.fresh && this.record.system !== seen;
+    const text = turnText(update ? `${systemUpdate(system)}\n\n${prompt.text}` : prompt.text, settings.mode);
+    await this.agent.transcripts.read(this.agent.key, this.key);
+    // The last check before the hand-over: a wake no longer wanted is dropped.
+    if (delivery.current && !delivery.current()) {
+      prompt.restore();
+      delivery.ignored?.();
+      return { ok: true };
+    }
     const turn = new Turn(delivery);
     const { connection } = this;
-    turn.record = await this.agent.transcripts.begin(this.agent.key, this.key, {
-      sessionId: this.record.sessionId,
-      newSession: Boolean(this.fresh),
-      channelId: conversation.channel,
-      root: conversation.root,
-      delivery,
-      system: this.fresh ? this.system : undefined,
-      prompt: prompt.text,
-      config: this.configLabels(),
-    });
+    const fresh = this.fresh;
     this.fresh = false;
     this.turn = turn;
     this.starting = undefined;
-    this.agent.changed();
     let result;
     try {
+      delivery.accepted?.();
       turn.request = connection.request("session/prompt", {
         sessionId: this.record.sessionId,
-        prompt: [{ type: "text", text: turnText(prompt.text, settings.mode) }],
+        prompt: [{ type: "text", text }],
       });
+      turn.record = await this.agent.transcripts.begin(this.agent.key, this.key, {
+        sessionId: this.record.sessionId,
+        newSession: fresh,
+        channelId: conversation.channel,
+        root: conversation.root,
+        delivery,
+        system: fresh || update ? system : undefined,
+        prompt: text,
+        config: this.configLabels(),
+      });
+      this.agent.changed();
       // Saved once sent: the session has been shown it.
       this.record.cursor = prompt.cursor;
+      this.record.system = seen;
       this.save();
       delivery.acknowledged?.();
       let answer = await this.settle(turn, conversation);
       // A plan that ended on a declined tool is asked for, once.
       if (settings.mode === "plan" && answer?.stopReason === "end_turn" && turn.declined && !turn.posted && this.live) {
         turn.declined = false;
-        turn.record.prompt(delivery, PLAN_NUDGE, true);
+        turn.record?.prompt(delivery, PLAN_NUDGE, true);
         turn.request = connection.request("session/prompt", {
           sessionId: this.record.sessionId,
           prompt: [{ type: "text", text: PLAN_NUDGE }],
@@ -335,11 +384,22 @@ export class Conversation {
         answer = await this.settle(turn, conversation);
       }
       result = outcomeOf(answer?.stopReason);
+      // Where Antigravity can't reach Buzz's tools (Gemini Enterprise with MCP
+      // servers off), the agent's last message is its reply, as Buzz's
+      // harnesses post one from a session without the Buzz tools.
+      if (!this.toolsReached && !turn.posted && !result.stopped) {
+        this.agent.runtime.toolsUnreachable(true);
+        const said = turn.said?.trim();
+        if (said) {
+          await this.agent.kit.reply(delivery.agent, conversation, said);
+          turn.record?.posted(said);
+        }
+      } else if (this.toolsReached) this.agent.runtime.toolsUnreachable(false);
     } catch (error) {
       if (!turn.updated) {
         // Antigravity never began: the next prompt shows the same messages.
         prompt.restore();
-        if (this.record) this.record.cursor = before;
+        if (this.record) Object.assign(this.record, before);
       }
       if (sessionLost(error, connection)) this.lose();
       if (this.agent.disposed || connection.stopped) result = STOPPED;
@@ -347,7 +407,7 @@ export class Conversation {
       else if (!turn.updated && !retried && turn.receipts.length === 1 && sessionLost(error, connection)) {
         this.turn = undefined;
         this.starting = item;
-        turn.record.end({ outcome: "error", error: `${errorText(error)} (retrying)` });
+        turn.record?.end({ outcome: "error", error: `${errorText(error)} (retrying)` });
         turn.finish({ ok: true });
         return this.runTurn(item, true);
       } else result = { ok: false, error: errorText(error) };
@@ -357,7 +417,7 @@ export class Conversation {
       this.save();
       this.agent.changed();
     }
-    turn.record.end({ outcome: transcriptOutcome(result), error: result.error });
+    turn.record?.end({ outcome: transcriptOutcome(result), error: result.error });
     turn.finish(result);
     return result;
   }
@@ -381,44 +441,55 @@ export class Conversation {
 
   /** Makes the session live for this turn: reuses it, resumes it, or starts
    * a new one, each with a fresh MCP server (a server takes one MCP
-   * session, so every new or resumed Antigravity session needs its own). */
+   * session, so every new or resumed Antigravity session needs its own).
+   * Runs in the conversation's own folder when Buzz gave it one. Resolves
+   * with Buzz's system prompt for this turn, built again every turn. */
   async open(delivery, conversation, settings) {
     const agentHandle = delivery.agent;
     const connection = await this.agent.connect(agentHandle, settings);
-    const cwd = await this.agent.workspace(settings);
-    this.handler = this.agent.tools(agentHandle, conversation, cwd);
-    const shape = sessionShape(settings);
-    if (this.live && this.connection === connection && this.record?.shape === shape) {
+    const workspace = await this.agent.workspace(settings);
+    const folder = this.agent.folderOf(conversation);
+    const cwd = folder ?? workspace;
+    this.handler = this.agent.tools(agentHandle, conversation, cwd, () => this.contextUsed);
+    const system = await this.agent.kit.systemPrompt(delivery, {
+      scope: settings.scope,
+      cwd,
+      ...(folder ? { workspace } : {}),
+      instructions: settings.instructions,
+      conversation,
+      // Where Antigravity can't reach Buzz's tools, its final message is
+      // posted as the reply, and Buzz's prompt says so.
+      ...(this.agent.runtime.toolsBlocked ? { tools: false } : {}),
+    });
+    const shape = sessionShape(settings, cwd);
+    if (this.live && this.connection === connection && sameShape(this.record?.shape, shape)) {
       this.agent.opened(this); // Most recently used.
-      return;
+      return system;
     }
     await this.close();
-    // Other instructions or another workspace shape a new session.
-    if (this.record?.shape !== undefined && this.record.shape !== shape) this.forget();
+    // Another workspace or scope starts a new session.
+    if (!sameShape(this.record?.shape, shape)) this.forget();
     await this.agent.makeRoom(this);
     // Counted from now, so opens running at once share the budget.
     this.agent.opened(this);
     try {
-      await this.start(delivery, settings, connection, cwd, shape);
+      await this.start(settings, connection, cwd, shape, system);
     } catch (error) {
       this.lose();
       throw error;
     }
+    return system;
   }
 
-  async start(delivery, settings, connection, cwd, shape) {
+  async start(settings, connection, cwd, shape, system) {
     const mcp = await this.agent.host.serveMcp((message) => this.answerMcp(message));
     this.mcp = mcp;
     // Buzz stops a server whose token another program used: reopen next turn.
     void mcp.closed?.then(() => {
       if (this.mcp === mcp) this.lose();
     });
-    this.system = await this.agent.kit.systemPrompt(delivery, {
-      scope: settings.scope,
-      cwd,
-      instructions: settings.instructions,
-    });
-    const params = sessionParams(cwd, mcp, this.system);
+    this.toolsReached = false;
+    const params = sessionParams(cwd, mcp, system);
     let opened;
     if (this.record?.sessionId && connection.sessionCapabilities.resume)
       opened = await connection
@@ -434,8 +505,8 @@ export class Conversation {
     if (!opened) {
       if (this.record) this.forget();
       opened = await connection.request("session/new", params, START_TIMEOUT_MS);
-      // A new session has been shown nothing yet.
-      this.record = { sessionId: opened.sessionId, at: Date.now() };
+      // A new session has been shown nothing yet, but Buzz's system prompt.
+      this.record = { sessionId: opened.sessionId, at: Date.now(), system: fingerprint(system) };
     }
     const tier = tierOf(opened);
     if (tier) this.agent.runtime.catalog.sawTier(tier);
@@ -456,6 +527,8 @@ export class Conversation {
   /** Answers the session's Buzz tools with this turn's handler, recording
    * the messages its message tools post. */
   answerMcp(message) {
+    // Antigravity reached the session's Buzz tools.
+    if (message?.method === "initialize" || message?.method === "tools/list") this.toolsReached = true;
     if (!this.handler)
       return Promise.resolve(
         message?.id === undefined
@@ -482,11 +555,19 @@ export class Conversation {
       this.options = update.configOptions;
       return;
     }
+    if (update.sessionUpdate === "usage_update" && typeof update.used === "number") this.contextUsed = update.used;
     const turn = this.turn;
     if (!turn) return;
     turn.record?.update(update);
     if (AMBIENT.has(update.sessionUpdate)) return;
     turn.updated = true;
+    // The turn's last words, after its last tool: its reply, where it can't
+    // post one with Buzz's tools.
+    if (update.sessionUpdate === "tool_call") turn.said = "";
+    if (update.sessionUpdate === "agent_message_chunk" && update.content?.type === "text") {
+      if (update._meta?.reset) turn.said = "";
+      turn.said = (turn.said ?? "") + update.content.text;
+    }
     if (update.sessionUpdate === "session_info_update") {
       if (typeof update.title === "string" && update.title && !turn.named) {
         turn.named = true;
@@ -500,7 +581,7 @@ export class Conversation {
     const label = `${step.tool}\u0000${step.target ?? ""}`;
     if (label === turn.step) return;
     turn.step = label;
-    turn.latest?.step?.(step.tool, step.target);
+    turn.latest?.step?.(step.tool, step.target, step.buzz ? "buzz" : undefined);
   }
 
   /** The session can't be used as it is: the next turn opens it again.

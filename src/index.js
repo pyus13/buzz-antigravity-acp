@@ -5,7 +5,7 @@
 //
 // This file only says what the plugin gives Buzz. How agents run is in
 // runtime/, how Antigravity CLI is spoken to in acp/, the views in ui/.
-import { PLUGIN_ID, TITLE, TYPE_ID } from "./constants.js";
+import { HANDOVER_MS, PLUGIN_ID, SKILL_FOLDERS, TITLE, TYPE_ID } from "./constants.js";
 import {
   adopt,
   carry,
@@ -56,12 +56,29 @@ export function apply(ctx) {
 
   agents.register({
     id: TYPE_ID,
+    // What Buzz's own harnesses declare, where a plugin can do it too:
+    // each turn hands over only while its trigger is still wanted; routed
+    // task subthreads; plugins' notes in each turn; a conversation's own
+    // folder and prompt sections; Antigravity's skills in the composer.
+    supportsGuardedWake: true,
+    invocationRouting: true,
+    notes: true,
+    conversationFolders: true,
+    conversationSections: true,
+    skillFolders: [...SKILL_FOLDERS],
+    timeoutMs: HANDOVER_MS,
     title: TITLE,
     icon: HarnessIcon,
     description:
       "Google's Antigravity agent on this computer, on your own Google AI Pro or Ultra plan. Each thread it is mentioned in is one continuing session.",
     defaults: () => ({ config: { ...DEFAULTS } }),
-    summary: (agent) => readConfig(agent.config).model || TITLE,
+    summary: (agent) => {
+      const model = readConfig(agent.config).model;
+      return (model && runtime.catalog.snapshot().models.find((item) => item.id === model)?.label) || model || TITLE;
+    },
+    // What agent_read shows of the agent's model and thinking, from what is
+    // known now; nothing is read for it.
+    readModelSettings: (saved) => runtime.modelSettings(readConfig(saved)),
 
     // New agent
     Create,

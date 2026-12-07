@@ -4,7 +4,7 @@
 // prompt sent mid-turn steering it, and `/compact`. Hooks make turns hang,
 // fail or crash.
 
-const options = (model = "gemini-3.8-flash", effort = "high", mode = "default") => [
+const options = (model = "gemini-3.8-flash", effort = "high", mode = "default", modes = ["default", "accept-edits", "auto", "plan"]) => [
   {
     id: "model",
     category: "model",
@@ -17,12 +17,15 @@ const options = (model = "gemini-3.8-flash", effort = "high", mode = "default") 
   ...(model.startsWith("gemini")
     ? [{ id: "thought_level", category: "thought_level", currentValue: effort, options: ["low", "medium", "high"].map((value) => ({ value, name: value[0].toUpperCase() + value.slice(1) })) }]
     : []),
-  { id: "mode", category: "mode", currentValue: mode, options: ["default", "accept-edits", "auto", "plan"].map((value) => ({ value, name: value })) },
+  { id: "mode", category: "mode", currentValue: mode, options: modes.map((value) => ({ value, name: value })) },
 ];
 const PRO = { id: "g1-pro-tier", name: "Google AI Pro" };
+const ENTERPRISE = { id: "gcp-ge-standard-tier", name: "Gemini Enterprise Standard" };
+/** Gemini Enterprise offers no Auto. */
+const ENTERPRISE_MODES = ["default", "accept-edits", "plan"];
 
 export function fakeAgy(script = {}) {
-  const state = { sessions: new Map(), next: 0, processes: [], calls: [], signedIn: true, tier: PRO };
+  const state = { sessions: new Map(), next: 0, processes: [], calls: [], signedIn: true, tier: PRO, mcpAllowed: true, connect: undefined };
   const spawn = async (id, spawnOptions) => {
     let exit;
     const exited = new Promise((resolve) => {
@@ -71,7 +74,11 @@ export function fakeAgy(script = {}) {
         return {
           protocolVersion: 1,
           agentInfo: { name: "Antigravity ACP Server", version: "1.5.15" },
-          authMethods: [{ id: "oauth-personal", name: "Log in with Google" }],
+          authMethods: [
+            { id: "oauth-personal", name: "Log in with Google" },
+            { id: "oauth-business", name: "Log in with Gemini Enterprise" },
+            { id: "gemini-api-key", name: "Gemini API key" },
+          ],
           agentCapabilities: {
             loadSession: true,
             sessionCapabilities: { resume: {}, close: {}, load: {}, list: {} },
@@ -82,6 +89,7 @@ export function fakeAgy(script = {}) {
         };
       case "authenticate":
         state.signedIn = true;
+        if (params.methodId === "oauth-business") state.tier = ENTERPRISE;
         return meta();
       case "logout":
         state.signedIn = false;
@@ -89,9 +97,12 @@ export function fakeAgy(script = {}) {
       case "session/new": {
         if (!state.signedIn) throw Object.assign(new Error("Authentication required"), { code: -32000 });
         const sessionId = `s${++state.next}`;
+        // As agy does, unless Gemini Enterprise has MCP servers off.
+        if (state.mcpAllowed) state.connect?.(params.mcpServers?.[0]?.url);
         state.sessions.set(sessionId, {
           id: sessionId,
-          options: options(),
+          cwd: params.cwd,
+          options: state.tier === ENTERPRISE ? options(undefined, undefined, undefined, ENTERPRISE_MODES) : options(),
           mcp: params.mcpServers?.[0]?.url,
           system: params._meta?.antigravity?.systemPrompt?.append,
         });
@@ -102,6 +113,7 @@ export function fakeAgy(script = {}) {
         if (!session) throw Object.assign(new Error(`session ${params.sessionId} not found`), { code: -32002 });
         session.mcp = params.mcpServers?.[0]?.url;
         session.resumes = (session.resumes ?? 0) + 1;
+        if (state.mcpAllowed) state.connect?.(session.mcp);
         return { sessionId: params.sessionId, configOptions: session.options, ...meta() };
       }
       case "session/close":
@@ -110,7 +122,9 @@ export function fakeAgy(script = {}) {
         const session = state.sessions.get(params.sessionId);
         const get = (id) => session.options.find((item) => item.id === id)?.currentValue;
         const next = { model: get("model"), thought_level: get("thought_level") ?? "high", mode: get("mode"), [params.configId]: params.value };
-        session.options = options(next.model, next.thought_level, next.mode);
+        const modes = session.options.find((item) => item.id === "mode").options.map((item) => item.value);
+        if (params.configId === "mode" && !modes.includes(params.value)) throw Object.assign(new Error("invalid mode"), { code: -32602 });
+        session.options = options(next.model, next.thought_level, next.mode, modes);
         return { configOptions: session.options };
       }
       case "session/prompt": {
@@ -163,6 +177,11 @@ export function fakeAgy(script = {}) {
 
 export function fakeHostFor(agy) {
   const servers = [];
+  // Antigravity connects to a session's Buzz tools as it opens.
+  agy.state.connect = (url) => {
+    const server = servers.find((item) => item.url === url);
+    void server?.handler({ jsonrpc: "2.0", id: 0, method: "initialize", params: {} });
+  };
   return {
     servers,
     spawn: agy.spawn,

@@ -2,7 +2,7 @@
 // and its dialog (which Google account and plan Antigravity runs on, and
 // signing in or switching accounts).
 import { effortLabel, errorText } from "../acp/protocol.js";
-import { TITLE } from "../constants.js";
+import { enterpriseTier, GOOGLE_LOGIN, TITLE } from "../constants.js";
 import { onFreeTier } from "../runtime/catalog.js";
 import { Button, PreferenceRow, row, SettingsGroup, stack } from "./controls.jsx";
 import { AntigravityLogoIcon } from "./icons.jsx";
@@ -69,13 +69,16 @@ export function ProviderDialogBody({ onClose }) {
   const checking = catalog.readiness === "checking";
   const signingIn = Boolean(catalog.signingIn);
   const free = ready && onFreeTier(catalog);
-  const signIn = (switching) => void services.runtime.catalog.signIn({ switching });
+  const signIns = catalog.signIns ?? (catalog.canSignIn ? [{ id: GOOGLE_LOGIN, label: "Sign in with Google" }] : []);
+  // Signed in, each sign-in other than the current kind switches to it.
+  const current = enterpriseTier(catalog.tier) ? "oauth-business" : GOOGLE_LOGIN;
+  const signIn = (method, switching) => void services.runtime.catalog.signIn({ method, switching });
   const line = signingIn
     ? "Finish signing in with Google in your browser…"
     : checking
       ? "Checking Antigravity…"
       : ready
-        ? `Signed in with Google${catalog.tier ? ` · ${catalog.tier.name}` : ""}.`
+        ? `Signed in${enterpriseTier(catalog.tier) ? " with Gemini Enterprise" : " with Google"}${catalog.tier ? ` · ${catalog.tier.name}` : ""}.`
         : catalog.attentionDescription;
   return (
     <div style={stack("var(--space-6)")}>
@@ -85,8 +88,16 @@ export function ProviderDialogBody({ onClose }) {
         </p>
         {free && !signingIn && (
           <p role="alert" className="text-body-sm text-warning" style={{ margin: 0 }}>
-            This Google account has no Google AI Pro or Ultra plan, so agents run on Antigravity's free quota. Google Workspace
-            accounts don't include one. Switch to the account with your plan.
+            This account has no plan Antigravity counts, so agents run on its free quota and see fewer models. A work account's
+            Workspace plan doesn't count: sign in with Gemini Enterprise if your company gives you a license, or with the
+            personal Google account that has your Google AI Pro or Ultra plan.
+          </p>
+        )}
+        {ready && catalog.toolsBlocked && (
+          <p role="alert" className="text-body-sm text-warning" style={{ margin: 0 }}>
+            Antigravity can't reach Buzz's tools, so agents reply with their final message but can't read channels, react or
+            use Buzz's other tools. On Gemini Enterprise, MCP servers are off until an admin turns them on: Google Cloud console
+            → Gemini Enterprise → Settings → AI developer tools → MCP servers, allowing a remote server with id buzz.
           </p>
         )}
         {signingIn && catalog.signInUrl && (
@@ -104,8 +115,9 @@ export function ProviderDialogBody({ onClose }) {
           </p>
         )}
         <p className="text-body-sm text-subtle" style={{ margin: 0 }}>
-          {TITLE} runs Google's Antigravity CLI with the Google sign-in on this computer, so your Google AI Pro or Ultra plan is
-          used, not an API key. The sign-in is shared with agy in a terminal.
+          {TITLE} runs Google's Antigravity CLI with the sign-in on this computer, so your Gemini Enterprise license or Google
+          AI Pro or Ultra plan is used, not an API key, with every model it includes. The sign-in is shared with agy in a
+          terminal and with the Antigravity app.
         </p>
       </div>
       {ready && (
@@ -115,16 +127,30 @@ export function ProviderDialogBody({ onClose }) {
       )}
       <div style={{ ...row, justifyContent: "flex-end" }}>
         <Button onClick={onClose}>{ready ? "Done" : "Cancel"}</Button>
-        {ready && catalog.canSwitch && (
-          <Button variant={free ? "prominent" : "subtle"} loading={signingIn} onClick={() => signIn(true)}>
-            Switch account
-          </Button>
-        )}
-        {!ready && catalog.canSignIn && (
-          <Button variant="prominent" loading={signingIn} disabled={checking} onClick={() => signIn(false)}>
-            Sign in with Google
-          </Button>
-        )}
+        {ready &&
+          catalog.canSwitch &&
+          signIns.map((item) => (
+            <Button
+              key={item.id}
+              variant={free ? "prominent" : "subtle"}
+              loading={signingIn}
+              onClick={() => signIn(item.id, true)}
+            >
+              {item.id === current ? "Switch account" : item.label}
+            </Button>
+          ))}
+        {!ready &&
+          signIns.map((item, index) => (
+            <Button
+              key={item.id}
+              variant={index === signIns.length - 1 ? "prominent" : "subtle"}
+              loading={signingIn}
+              disabled={checking}
+              onClick={() => signIn(item.id, false)}
+            >
+              {item.label}
+            </Button>
+          ))}
         {!ready && (
           <Button variant={catalog.canSignIn ? "subtle" : "prominent"} loading={checking} disabled={signingIn} onClick={catalog.retry}>
             Check again

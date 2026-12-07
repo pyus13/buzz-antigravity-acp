@@ -1,7 +1,7 @@
 # Antigravity (ACP)
 
-Run agents on Google's Antigravity CLI, paid for by your own Google AI Pro or
-Ultra plan. No API key.
+Run agents on Google's Antigravity CLI, paid for by your company's Gemini
+Enterprise license or your own Google AI Pro or Ultra plan. No API key.
 
 ## Before you start
 
@@ -12,8 +12,8 @@ curl -fsSL https://antigravity.google/cli/install.sh | bash
 ```
 
 Then sign in once: Settings → Agent setup → **Antigravity (ACP)** → **Sign in
-with Google**, with the Google account that has your plan. Or run `agy` in a
-terminal and sign in there.
+with Gemini Enterprise** for a work license, or **Sign in with Google** for a
+Pro or Ultra plan. Or run `agy` in a terminal and sign in there.
 
 ## Settings
 
@@ -23,7 +23,9 @@ terminal and sign in there.
 - **Sessions:** one Antigravity session per thread, or per channel.
 - **Permissions:** *Bypass* runs every tool without asking. *Plan* only posts a plan.
 
-A Google Workspace (work) account has no Pro or Ultra plan: use **Switch
-account** in Settings → Agent setup to sign in with yours.
+A Google Workspace plan doesn't count in Antigravity: with one, only Gemini 4
+Hydrogen shows. Sign in with Gemini Enterprise instead if your company has it.
+On Gemini Enterprise, an admin must turn on MCP servers (allowing id `buzz`)
+for agents to use Buzz's tools; until then they reply with their final message.
 
 More: [github.com/pyus13/buzz-antigravity-acp](https://github.com/pyus13/buzz-antigravity-acp)

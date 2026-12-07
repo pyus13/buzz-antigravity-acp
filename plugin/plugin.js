@@ -1,4 +1,4 @@
-// Antigravity (ACP) for Buzz 2.0.0. Built from src/ by scripts/build.mjs; edit the sources, not this file.
+// Antigravity (ACP) for Buzz 2.1.0. Built from src/ by scripts/build.mjs; edit the sources, not this file.
 
 // src/constants.js
 var TYPE_ID = "antigravity-acp";
@@ -7,6 +7,12 @@ var PLUGIN_ID = "local.antigravity-acp";
 var PROCESS = "agy";
 var INSTALL_COMMAND = "curl -fsSL https://antigravity.google/cli/install.sh | bash";
 var GOOGLE_LOGIN = "oauth-personal";
+var ENTERPRISE_LOGIN = "oauth-business";
+var SIGN_INS = Object.freeze([
+  [GOOGLE_LOGIN, "Sign in with Google", "Google AI Pro or Ultra"],
+  [ENTERPRISE_LOGIN, "Sign in with Gemini Enterprise", "Gemini Enterprise"]
+]);
+var enterpriseTier = (tier) => typeof tier?.id === "string" && tier.id.startsWith("gcp-");
 var FREE_TIER = "free-tier";
 var MODES = Object.freeze([
   ["bypassPermissions", "Bypass permissions", "Antigravity runs every tool without asking.", "accept-edits"],
@@ -15,6 +21,7 @@ var MODES = Object.freeze([
   ["plan", "Plan", "Antigravity plans and posts the plan; it changes nothing.", "plan"]
 ]);
 var agentMode = (mode) => MODES.find(([id]) => id === mode)?.[3] ?? "accept-edits";
+var FALLBACK_MODE = "accept-edits";
 var SCOPES = Object.freeze([
   ["thread", "One session per thread"],
   ["channel", "One session per channel"]
@@ -28,6 +35,8 @@ var ADAPTER_ENV = Object.freeze({
   NO_COLOR: "1"
 });
 var START_TIMEOUT_MS = 12e4;
+var HANDOVER_MS = 2 * 6e4;
+var SKILL_FOLDERS = Object.freeze(["~/.gemini/config/skills", "~/.gemini/antigravity/skills", "~/.agents/skills"]);
 var CLOSE_TIMEOUT_MS = 3e4;
 var SIGN_IN_TIMEOUT_MS = 5 * 6e4;
 var IDLE_MS = 15 * 6e4;
@@ -72,7 +81,17 @@ function withSyncedSettings(config, settings) {
   );
   return { ...config, ...synced };
 }
-var sessionShape = (settings) => JSON.stringify([settings.instructions, settings.workspace, settings.scope]);
+var sessionShape = (settings, cwd = settings.workspace) => JSON.stringify([cwd, settings.scope]);
+function sameShape(saved, shape) {
+  if (saved === void 0 || saved === shape) return true;
+  try {
+    const old = JSON.parse(saved);
+    const [cwd, scope] = JSON.parse(shape);
+    return Array.isArray(old) && old.length === 3 && old[2] === scope && (old[1] === cwd || cwd.endsWith(old[1].replace(/^~/, "")));
+  } catch {
+    return false;
+  }
+}
 function carry(saved) {
   const { instructions, workspace } = readConfig(saved);
   return {
@@ -166,7 +185,7 @@ function stepOf(update) {
   switch (update?.sessionUpdate) {
     case "tool_call": {
       const buzz = buzzToolOf(update);
-      if (buzz) return { tool: buzz };
+      if (buzz) return { tool: buzz, buzz: true };
       const name = toolNameOf(update);
       const tool = TOOL_LABELS[name] ?? KIND_LABELS[update.kind] ?? (name || "Tool");
       const input = update.rawInput && typeof update.rawInput === "object" ? update.rawInput : {};
@@ -197,8 +216,16 @@ var choicesOf = (options = []) => (Array.isArray(options) ? options : []).flatMa
 var optionOf = (configOptions, category) => Array.isArray(configOptions) ? configOptions.find((option) => option?.category === category) ?? configOptions.find((option) => option?.id === category) : void 0;
 function tierOf(answer) {
   const tier = answer?._meta?.antigravity?.tier;
-  return tier && typeof tier === "object" && typeof tier.name === "string" ? { id: typeof tier.id === "string" ? tier.id : "", name: tier.name, ...typeof tier.upgradeUri === "string" ? { upgradeUri: tier.upgradeUri } : {} } : void 0;
+  if (!tier || typeof tier !== "object" || typeof tier.name !== "string") return void 0;
+  const id = typeof tier.id === "string" ? tier.id : "";
+  const name = tier.name === id ? TIER_NAMES[id] ?? id : tier.name;
+  return { id, name, ...typeof tier.upgradeUri === "string" && tier.upgradeUri ? { upgradeUri: tier.upgradeUri } : {} };
 }
+var TIER_NAMES = Object.freeze({
+  "free-tier": "Antigravity Starter Quota",
+  "gcp-ge-standard-tier": "Gemini Enterprise Standard",
+  "gcp-ge-plus-tier": "Gemini Enterprise Plus"
+});
 var count = (value) => typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0;
 function observationsOf(answer, model, at = Date.now()) {
   const usage = answer?.usage;
@@ -255,7 +282,7 @@ function promptSections(text) {
 }
 
 // src/acp/connection.js
-var CLIENT_INFO = { name: "buzz-antigravity-acp", version: true ? "2.0.0" : "dev" };
+var CLIENT_INFO = { name: "buzz-antigravity-acp", version: true ? "2.1.0" : "dev" };
 var AcpConnection = class _AcpConnection {
   /** Starts Antigravity CLI in `cwd` and completes the ACP handshake. With an
    * `agent`, the process carries a Buzz credential that acts as that agent,
@@ -467,6 +494,19 @@ That was declined: you are in plan mode, and nothing may change. Don't try it ag
 var turnText = (text, mode) => mode === "plan" ? `${text}
 
 ${PLAN_NOTE}` : text;
+var systemUpdate = (system) => `<system-prompt-update>
+Buzz's system prompt for you changed. It replaces the one you were given when this session began:
+
+${system}
+</system-prompt-update>`;
+function fingerprint(text) {
+  let hash = 2166136261;
+  for (let index = 0; index < text.length; index += 1) {
+    hash ^= text.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return `${text.length}:${(hash >>> 0).toString(36)}`;
+}
 var AMBIENT = /* @__PURE__ */ new Set(["available_commands_update", "current_mode_update", "config_option_update", "usage_update"]);
 function sessionParams(cwd, mcp, system) {
   return {
@@ -477,10 +517,12 @@ function sessionParams(cwd, mcp, system) {
 }
 async function applyOptions(connection, sessionId, configOptions, wanted) {
   let options = configOptions;
-  for (const [category, value, synced] of wanted) {
+  for (const [category, asked, synced, fallback] of wanted) {
     const option = optionOf(options, category);
+    const offered = (choice) => choicesOf(option?.options).some((item) => item.value === choice);
+    const value = asked && !offered(asked) && fallback && offered(fallback) ? fallback : asked;
     if (!option || !value || option.currentValue === value) continue;
-    if (!choicesOf(option.options).some((choice) => choice.value === value)) {
+    if (!offered(value)) {
       if (synced)
         throw new Error(
           `This agent's synced ${category === "thought_level" ? "thinking" : category} "${value}" isn't offered by ${TITLE}. Change it in Settings.`
@@ -496,13 +538,15 @@ async function applyOptions(connection, sessionId, configOptions, wanted) {
   }
   return options;
 }
-function wantedOptions(delivery, settings, defaults, session = {}) {
+function wantedOptions(delivery, settings, defaults, session = {}, pick = void 0) {
   const synced = delivery.synced ?? {};
   const effective = defaults.effective(settings);
-  const model = delivery.model || (effective.model === "default" ? session.model : effective.model);
-  const effort = delivery.effort || (delivery.model ? "" : effective.effort === "default" ? "" : effective.effort);
+  const picked = pick?.model || delivery.model;
+  const model = picked || (effective.model === "default" ? session.model : effective.model);
+  const effort = pick?.effort || delivery.effort || (picked ? "" : effective.effort === "default" ? "" : effective.effort);
   return [
-    ["mode", agentMode(settings.mode), "mode" in synced],
+    // Gemini Enterprise offers no Auto: it runs as Accept edits there.
+    ["mode", agentMode(settings.mode), "mode" in synced, FALLBACK_MODE],
     ["model", model, !delivery.model && Boolean(settings.model) && "model" in synced],
     // A model takes the thinking level asked for, else the one it started on.
     ["thought_level", effort || session.effort, !delivery.effort && Boolean(settings.effort) && "effort" in synced]
@@ -613,7 +657,13 @@ var Conversation = class {
       prompt.restore();
       return false;
     }
+    if (delivery.current && !delivery.current()) {
+      prompt.restore();
+      delivery.ignored?.();
+      return true;
+    }
     const text = turnText(steerPrompt(prompt.text), this.mode);
+    delivery.accepted?.();
     turn.request = this.connection.request("session/prompt", {
       sessionId: this.record.sessionId,
       prompt: [{ type: "text", text }]
@@ -624,7 +674,7 @@ var Conversation = class {
     turn.latest?.superseded?.();
     turn.receipts.push(delivery);
     turn.step = "";
-    delivery.acknowledged?.();
+    delivery.acknowledged?.({ steering: true });
     delivery.workingUntil(turn.done);
     delivery.interruptible?.(async () => this.stop());
     return true;
@@ -676,51 +726,67 @@ var Conversation = class {
   }
   async runTurn(item, retried = false) {
     const { delivery, conversation, settings } = item;
-    await this.open(delivery, conversation, settings);
+    const pick = delivery.route ? await delivery.route() : void 0;
+    if (delivery.route && !pick) return STOPPED;
+    const system = await this.open(delivery, conversation, settings);
     if (item.stopped) return STOPPED;
     this.options = await applyOptions(
       this.connection,
       this.record.sessionId,
       this.options,
-      wantedOptions(delivery, settings, this.agent.defaults, this.started)
+      wantedOptions(delivery, settings, this.agent.defaults, this.started, pick)
     );
     this.mode = settings.mode;
     if (item.stopped) return STOPPED;
-    const before = this.record.cursor;
+    const before = { cursor: this.record.cursor, system: this.record.system };
     const prompt = await this.agent.kit.turnPrompt(delivery, conversation, this.cursorOption());
     if (item.stopped) {
       prompt.restore();
       return STOPPED;
     }
+    const seen = fingerprint(system);
+    const update = !this.fresh && this.record.system !== seen;
+    const text = turnText(update ? `${systemUpdate(system)}
+
+${prompt.text}` : prompt.text, settings.mode);
+    await this.agent.transcripts.read(this.agent.key, this.key);
+    if (delivery.current && !delivery.current()) {
+      prompt.restore();
+      delivery.ignored?.();
+      return { ok: true };
+    }
     const turn = new Turn(delivery);
     const { connection } = this;
-    turn.record = await this.agent.transcripts.begin(this.agent.key, this.key, {
-      sessionId: this.record.sessionId,
-      newSession: Boolean(this.fresh),
-      channelId: conversation.channel,
-      root: conversation.root,
-      delivery,
-      system: this.fresh ? this.system : void 0,
-      prompt: prompt.text,
-      config: this.configLabels()
-    });
+    const fresh = this.fresh;
     this.fresh = false;
     this.turn = turn;
     this.starting = void 0;
-    this.agent.changed();
     let result;
     try {
+      delivery.accepted?.();
       turn.request = connection.request("session/prompt", {
         sessionId: this.record.sessionId,
-        prompt: [{ type: "text", text: turnText(prompt.text, settings.mode) }]
+        prompt: [{ type: "text", text }]
       });
+      turn.record = await this.agent.transcripts.begin(this.agent.key, this.key, {
+        sessionId: this.record.sessionId,
+        newSession: fresh,
+        channelId: conversation.channel,
+        root: conversation.root,
+        delivery,
+        system: fresh || update ? system : void 0,
+        prompt: text,
+        config: this.configLabels()
+      });
+      this.agent.changed();
       this.record.cursor = prompt.cursor;
+      this.record.system = seen;
       this.save();
       delivery.acknowledged?.();
       let answer = await this.settle(turn, conversation);
       if (settings.mode === "plan" && answer?.stopReason === "end_turn" && turn.declined && !turn.posted && this.live) {
         turn.declined = false;
-        turn.record.prompt(delivery, PLAN_NUDGE, true);
+        turn.record?.prompt(delivery, PLAN_NUDGE, true);
         turn.request = connection.request("session/prompt", {
           sessionId: this.record.sessionId,
           prompt: [{ type: "text", text: PLAN_NUDGE }]
@@ -728,17 +794,25 @@ var Conversation = class {
         answer = await this.settle(turn, conversation);
       }
       result = outcomeOf(answer?.stopReason);
+      if (!this.toolsReached && !turn.posted && !result.stopped) {
+        this.agent.runtime.toolsUnreachable(true);
+        const said = turn.said?.trim();
+        if (said) {
+          await this.agent.kit.reply(delivery.agent, conversation, said);
+          turn.record?.posted(said);
+        }
+      } else if (this.toolsReached) this.agent.runtime.toolsUnreachable(false);
     } catch (error) {
       if (!turn.updated) {
         prompt.restore();
-        if (this.record) this.record.cursor = before;
+        if (this.record) Object.assign(this.record, before);
       }
       if (sessionLost(error, connection)) this.lose();
       if (this.agent.disposed || connection.stopped) result = STOPPED;
       else if (!turn.updated && !retried && turn.receipts.length === 1 && sessionLost(error, connection)) {
         this.turn = void 0;
         this.starting = item;
-        turn.record.end({ outcome: "error", error: `${errorText(error)} (retrying)` });
+        turn.record?.end({ outcome: "error", error: `${errorText(error)} (retrying)` });
         turn.finish({ ok: true });
         return this.runTurn(item, true);
       } else result = { ok: false, error: errorText(error) };
@@ -748,7 +822,7 @@ var Conversation = class {
       this.save();
       this.agent.changed();
     }
-    turn.record.end({ outcome: transcriptOutcome(result), error: result.error });
+    turn.record?.end({ outcome: transcriptOutcome(result), error: result.error });
     turn.finish(result);
     return result;
   }
@@ -768,40 +842,51 @@ var Conversation = class {
   // --- the Antigravity session
   /** Makes the session live for this turn: reuses it, resumes it, or starts
    * a new one, each with a fresh MCP server (a server takes one MCP
-   * session, so every new or resumed Antigravity session needs its own). */
+   * session, so every new or resumed Antigravity session needs its own).
+   * Runs in the conversation's own folder when Buzz gave it one. Resolves
+   * with Buzz's system prompt for this turn, built again every turn. */
   async open(delivery, conversation, settings) {
     const agentHandle = delivery.agent;
     const connection = await this.agent.connect(agentHandle, settings);
-    const cwd = await this.agent.workspace(settings);
-    this.handler = this.agent.tools(agentHandle, conversation, cwd);
-    const shape = sessionShape(settings);
-    if (this.live && this.connection === connection && this.record?.shape === shape) {
+    const workspace = await this.agent.workspace(settings);
+    const folder = this.agent.folderOf(conversation);
+    const cwd = folder ?? workspace;
+    this.handler = this.agent.tools(agentHandle, conversation, cwd, () => this.contextUsed);
+    const system = await this.agent.kit.systemPrompt(delivery, {
+      scope: settings.scope,
+      cwd,
+      ...folder ? { workspace } : {},
+      instructions: settings.instructions,
+      conversation,
+      // Where Antigravity can't reach Buzz's tools, its final message is
+      // posted as the reply, and Buzz's prompt says so.
+      ...this.agent.runtime.toolsBlocked ? { tools: false } : {}
+    });
+    const shape = sessionShape(settings, cwd);
+    if (this.live && this.connection === connection && sameShape(this.record?.shape, shape)) {
       this.agent.opened(this);
-      return;
+      return system;
     }
     await this.close();
-    if (this.record?.shape !== void 0 && this.record.shape !== shape) this.forget();
+    if (!sameShape(this.record?.shape, shape)) this.forget();
     await this.agent.makeRoom(this);
     this.agent.opened(this);
     try {
-      await this.start(delivery, settings, connection, cwd, shape);
+      await this.start(settings, connection, cwd, shape, system);
     } catch (error) {
       this.lose();
       throw error;
     }
+    return system;
   }
-  async start(delivery, settings, connection, cwd, shape) {
+  async start(settings, connection, cwd, shape, system) {
     const mcp = await this.agent.host.serveMcp((message) => this.answerMcp(message));
     this.mcp = mcp;
     void mcp.closed?.then(() => {
       if (this.mcp === mcp) this.lose();
     });
-    this.system = await this.agent.kit.systemPrompt(delivery, {
-      scope: settings.scope,
-      cwd,
-      instructions: settings.instructions
-    });
-    const params = sessionParams(cwd, mcp, this.system);
+    this.toolsReached = false;
+    const params = sessionParams(cwd, mcp, system);
     let opened;
     if (this.record?.sessionId && connection.sessionCapabilities.resume)
       opened = await connection.request("session/resume", { sessionId: this.record.sessionId, ...params }, START_TIMEOUT_MS).catch((error) => {
@@ -813,7 +898,7 @@ var Conversation = class {
     if (!opened) {
       if (this.record) this.forget();
       opened = await connection.request("session/new", params, START_TIMEOUT_MS);
-      this.record = { sessionId: opened.sessionId, at: Date.now() };
+      this.record = { sessionId: opened.sessionId, at: Date.now(), system: fingerprint(system) };
     }
     const tier = tierOf(opened);
     if (tier) this.agent.runtime.catalog.sawTier(tier);
@@ -833,6 +918,7 @@ var Conversation = class {
   /** Answers the session's Buzz tools with this turn's handler, recording
    * the messages its message tools post. */
   answerMcp(message) {
+    if (message?.method === "initialize" || message?.method === "tools/list") this.toolsReached = true;
     if (!this.handler)
       return Promise.resolve(
         message?.id === void 0 ? void 0 : { jsonrpc: "2.0", id: message.id, error: { code: -32603, message: "No Buzz turn is running" } }
@@ -856,11 +942,17 @@ var Conversation = class {
       this.options = update.configOptions;
       return;
     }
+    if (update.sessionUpdate === "usage_update" && typeof update.used === "number") this.contextUsed = update.used;
     const turn = this.turn;
     if (!turn) return;
     turn.record?.update(update);
     if (AMBIENT.has(update.sessionUpdate)) return;
     turn.updated = true;
+    if (update.sessionUpdate === "tool_call") turn.said = "";
+    if (update.sessionUpdate === "agent_message_chunk" && update.content?.type === "text") {
+      if (update._meta?.reset) turn.said = "";
+      turn.said = (turn.said ?? "") + update.content.text;
+    }
     if (update.sessionUpdate === "session_info_update") {
       if (typeof update.title === "string" && update.title && !turn.named) {
         turn.named = true;
@@ -874,7 +966,7 @@ var Conversation = class {
     const label = `${step.tool}\0${step.target ?? ""}`;
     if (label === turn.step) return;
     turn.step = label;
-    turn.latest?.step?.(step.tool, step.target);
+    turn.latest?.step?.(step.tool, step.target, step.buzz ? "buzz" : void 0);
   }
   /** The session can't be used as it is: the next turn opens it again.
    * With `keep`, the process is left running for a close still to send. */
@@ -1082,9 +1174,22 @@ var AgentRuntime = class {
     return this.host.resolveDirectory(settings.workspace);
   }
   /** The conversation's Buzz tools, answered over MCP, for this turn. */
-  tools(agentHandle, conversation, cwd) {
+  tools(agentHandle, conversation, cwd, contextTokens) {
     const read = this.host.readFile && ((path) => this.host.readFile(path, { cwd }));
-    return this.kit.tools(agentHandle, conversation, read ? { read } : void 0);
+    return this.kit.tools(agentHandle, conversation, {
+      ...read ? { read } : {},
+      // The context the session used, which each message it posts carries.
+      ...contextTokens ? { contextTokens } : {}
+    });
+  }
+  /** The folder Buzz gave a conversation to work in, if it gave one. */
+  folderOf(conversation) {
+    const place = { channelId: conversation.channel, ...conversation.root ? { root: conversation.root } : {} };
+    try {
+      return this.runtime.agentsService.conversationFolder?.(this.key, place) || void 0;
+    } catch {
+      return void 0;
+    }
   }
   /** The permission mode of the session `sessionId` runs in, if known. */
   modeOf(sessionId) {
@@ -1199,21 +1304,25 @@ var AgentRuntime = class {
         const label = step && `${step.tool}\0${step.target ?? ""}`;
         if (!step || label === last) return;
         last = label;
-        delivery.step?.(step.tool, step.target);
+        delivery.step?.(step.tool, step.target, step.buzz ? "buzz" : void 0);
       });
       const started = {
         model: optionOf(created.configOptions, "model")?.currentValue,
         effort: optionOf(created.configOptions, "thought_level")?.currentValue
       };
+      const pick = delivery.route ? await delivery.route() : void 0;
+      if (delivery.route && !pick) return { ok: true };
       const options = await applyOptions(
         connection,
         sessionId,
         created.configOptions,
-        wantedOptions(delivery, settings, this.defaults, started)
+        wantedOptions(delivery, settings, this.defaults, started, pick)
       );
       const text = await prompt();
       if (text === void 0) return { ok: true };
       if (signal.aborted) return { ok: false, error: "The turn was stopped before it started" };
+      if (delivery.current && !delivery.current()) return { ok: true };
+      delivery.accepted?.();
       const cancel = () => connection.notify("session/cancel", { sessionId });
       signal.addEventListener("abort", cancel, { once: true });
       try {
@@ -1253,7 +1362,7 @@ var AgentRuntime = class {
 // src/runtime/catalog.js
 var CHECKING = Object.freeze({ readiness: "checking", models: [], loading: true });
 var SIGN_IN = "Sign in to Antigravity";
-var SIGN_IN_HOW = "Sign in with the Google account that has your Google AI Pro or Ultra plan, or run agy in a terminal and sign in there, then check again.";
+var SIGN_IN_HOW = "Sign in with Gemini Enterprise if your company gives you a license, or with the Google account that has your Google AI Pro or Ultra plan. Or run agy in a terminal and sign in there, then check again.";
 var AUTH_URL = /https:\/\/accounts\.google\.com\/\S+/;
 var OFFERED = (level) => level.value !== "default";
 var Catalog = class {
@@ -1327,7 +1436,8 @@ var Catalog = class {
           attentionLabel: SIGN_IN,
           attentionDescription: SIGN_IN_HOW,
           error: `${SIGN_IN} to choose a model.`,
-          canSignIn: connection.offersGoogleLogin,
+          canSignIn: signInsOf(connection).length > 0,
+          signIns: signInsOf(connection),
           signedOut: true,
           models: []
         };
@@ -1341,8 +1451,9 @@ var Catalog = class {
         readiness: "ready",
         models,
         default: optionOf(created.configOptions, "model")?.currentValue,
-        canSignIn: connection.offersGoogleLogin,
-        canSwitch: connection.offersGoogleLogin && connection.canLogOut,
+        canSignIn: signInsOf(connection).length > 0,
+        signIns: signInsOf(connection),
+        canSwitch: connection.canLogOut && signInsOf(connection).length > 0,
         ...tier ? { tier } : {}
       };
     } finally {
@@ -1372,11 +1483,12 @@ var Catalog = class {
     }
     return models;
   }
-  /** Signs in with a Google account in the browser, as `agy` does, then
-   * reads the catalog again. With `switching`, the signed-in account is
+  /** Signs in in the browser, as `agy` does, with a Google account
+   * (`oauth-personal`) or a Gemini Enterprise license (`oauth-business`),
+   * then reads the catalog again. With `switching`, the signed-in account is
    * signed out first, so another one can sign in. Antigravity keeps the
    * sign-in for every later start, the terminal's included. */
-  signIn({ switching = false } = {}) {
+  signIn({ switching = false, method = GOOGLE_LOGIN } = {}) {
     if (this.signingIn) return this.signingIn;
     this.set({ signingIn: true, signInError: void 0, signInUrl: void 0 });
     this.signingIn = (async () => {
@@ -1391,9 +1503,10 @@ var Catalog = class {
             if (url && url !== this.state.signInUrl) this.set({ signInUrl: url });
           }
         });
-        if (!connection.offersGoogleLogin) throw new Error("This Antigravity CLI does not offer sign-in with Google.");
+        const offered = signInsOf(connection).find((item) => item.id === method);
+        if (!offered) throw new Error(`This Antigravity CLI does not offer this sign-in.`);
         if (switching && connection.canLogOut) await connection.request("logout", {}, START_TIMEOUT_MS);
-        const answer = await connection.request("authenticate", { methodId: GOOGLE_LOGIN }, SIGN_IN_TIMEOUT_MS);
+        const answer = await connection.request("authenticate", { methodId: method }, SIGN_IN_TIMEOUT_MS);
         const tier = tierOf(answer);
         this.set({ signInUrl: void 0, ...tier ? { tier } : {} });
       } catch (error) {
@@ -1409,6 +1522,10 @@ var Catalog = class {
   }
 };
 var onFreeTier = (state) => state?.tier?.id === FREE_TIER;
+function signInsOf(connection) {
+  const offered = new Set((Array.isArray(connection.info?.authMethods) ? connection.info.authMethods : []).map((method) => method?.id));
+  return SIGN_INS.filter(([id]) => offered.has(id)).map(([id, label, plan]) => ({ id, label, plan }));
+}
 
 // src/runtime/defaults.js
 var VERSION = 1;
@@ -1912,6 +2029,30 @@ var Runtime = class {
       this.sessionLists.set(key, list);
     }
     return list;
+  }
+  /** Whether Antigravity reaches Buzz's tools, as the last session showed.
+   * Gemini Enterprise turns MCP servers off until an admin allows them. */
+  get toolsBlocked() {
+    return Boolean(this.catalog.snapshot().toolsBlocked);
+  }
+  toolsUnreachable(blocked) {
+    if (blocked !== this.toolsBlocked) this.catalog.set({ toolsBlocked: blocked });
+  }
+  /** The agent's model and thinking as agent_read shows them: its own
+   * choice, else this device's default, else Antigravity's. */
+  modelSettings(settings) {
+    const defaults = this.defaults.snapshot();
+    const fallback = this.catalog.snapshot().default;
+    const setting = (own, device, provider) => own ? { source: "configured", value: own, resolved: { value: own, source: "configured" } } : {
+      source: "default",
+      resolved: device ? { value: device, source: "device" } : provider ? { value: provider, source: "provider" } : { unavailable: "not-loaded" }
+    };
+    const model = settings.model || defaults.model || fallback;
+    const effort = this.catalog.snapshot().models.find((item) => item.id === model)?.effort;
+    return {
+      model: setting(settings.model, defaults.model, fallback),
+      effort: setting(settings.effort, !settings.model || settings.model === defaults.model ? defaults.effort : "", effort)
+    };
   }
   /** A conversation's transcript, as Buzz's transcript view reads it. */
   transcript(agentKey, conversationKey) {
@@ -2668,9 +2809,30 @@ function ProviderDialogBody({ onClose }) {
   const checking = catalog.readiness === "checking";
   const signingIn = Boolean(catalog.signingIn);
   const free = ready && onFreeTier(catalog);
-  const signIn = (switching) => void services.runtime.catalog.signIn({ switching });
-  const line = signingIn ? "Finish signing in with Google in your browser\u2026" : checking ? "Checking Antigravity\u2026" : ready ? `Signed in with Google${catalog.tier ? ` \xB7 ${catalog.tier.name}` : ""}.` : catalog.attentionDescription;
-  return /* @__PURE__ */ h("div", { style: stack("var(--space-6)") }, /* @__PURE__ */ h("div", { style: stack("var(--space-2)") }, /* @__PURE__ */ h("p", { role: catalog.readiness === "attention" && !signingIn ? "alert" : "status", className: "text-body-sm text-primary", style: { margin: 0 } }, /* @__PURE__ */ h("strong", null, line)), free && !signingIn && /* @__PURE__ */ h("p", { role: "alert", className: "text-body-sm text-warning", style: { margin: 0 } }, "This Google account has no Google AI Pro or Ultra plan, so agents run on Antigravity's free quota. Google Workspace accounts don't include one. Switch to the account with your plan."), signingIn && catalog.signInUrl && /* @__PURE__ */ h("p", { className: "text-body-sm text-subtle", style: { margin: 0, overflowWrap: "anywhere" } }, "If no browser opened, open", " ", /* @__PURE__ */ h("a", { href: catalog.signInUrl, target: "_blank", rel: "noreferrer" }, "Google's sign-in page"), "."), catalog.signInError && !signingIn && /* @__PURE__ */ h("p", { role: "alert", className: "text-body-sm text-danger", style: { margin: 0 } }, "Couldn't sign in: ", catalog.signInError), /* @__PURE__ */ h("p", { className: "text-body-sm text-subtle", style: { margin: 0 } }, TITLE, " runs Google's Antigravity CLI with the Google sign-in on this computer, so your Google AI Pro or Ultra plan is used, not an API key. The sign-in is shared with agy in a terminal.")), ready && /* @__PURE__ */ h(SettingsGroup, null, /* @__PURE__ */ h(PreferenceRow, { title: "Default model", trailing: /* @__PURE__ */ h(DefaultControl, null) })), /* @__PURE__ */ h("div", { style: { ...row, justifyContent: "flex-end" } }, /* @__PURE__ */ h(Button, { onClick: onClose }, ready ? "Done" : "Cancel"), ready && catalog.canSwitch && /* @__PURE__ */ h(Button, { variant: free ? "prominent" : "subtle", loading: signingIn, onClick: () => signIn(true) }, "Switch account"), !ready && catalog.canSignIn && /* @__PURE__ */ h(Button, { variant: "prominent", loading: signingIn, disabled: checking, onClick: () => signIn(false) }, "Sign in with Google"), !ready && /* @__PURE__ */ h(Button, { variant: catalog.canSignIn ? "subtle" : "prominent", loading: checking, disabled: signingIn, onClick: catalog.retry }, "Check again")));
+  const signIns = catalog.signIns ?? (catalog.canSignIn ? [{ id: GOOGLE_LOGIN, label: "Sign in with Google" }] : []);
+  const current = enterpriseTier(catalog.tier) ? "oauth-business" : GOOGLE_LOGIN;
+  const signIn = (method, switching) => void services.runtime.catalog.signIn({ method, switching });
+  const line = signingIn ? "Finish signing in with Google in your browser\u2026" : checking ? "Checking Antigravity\u2026" : ready ? `Signed in${enterpriseTier(catalog.tier) ? " with Gemini Enterprise" : " with Google"}${catalog.tier ? ` \xB7 ${catalog.tier.name}` : ""}.` : catalog.attentionDescription;
+  return /* @__PURE__ */ h("div", { style: stack("var(--space-6)") }, /* @__PURE__ */ h("div", { style: stack("var(--space-2)") }, /* @__PURE__ */ h("p", { role: catalog.readiness === "attention" && !signingIn ? "alert" : "status", className: "text-body-sm text-primary", style: { margin: 0 } }, /* @__PURE__ */ h("strong", null, line)), free && !signingIn && /* @__PURE__ */ h("p", { role: "alert", className: "text-body-sm text-warning", style: { margin: 0 } }, "This account has no plan Antigravity counts, so agents run on its free quota and see fewer models. A work account's Workspace plan doesn't count: sign in with Gemini Enterprise if your company gives you a license, or with the personal Google account that has your Google AI Pro or Ultra plan."), ready && catalog.toolsBlocked && /* @__PURE__ */ h("p", { role: "alert", className: "text-body-sm text-warning", style: { margin: 0 } }, "Antigravity can't reach Buzz's tools, so agents reply with their final message but can't read channels, react or use Buzz's other tools. On Gemini Enterprise, MCP servers are off until an admin turns them on: Google Cloud console \u2192 Gemini Enterprise \u2192 Settings \u2192 AI developer tools \u2192 MCP servers, allowing a remote server with id buzz."), signingIn && catalog.signInUrl && /* @__PURE__ */ h("p", { className: "text-body-sm text-subtle", style: { margin: 0, overflowWrap: "anywhere" } }, "If no browser opened, open", " ", /* @__PURE__ */ h("a", { href: catalog.signInUrl, target: "_blank", rel: "noreferrer" }, "Google's sign-in page"), "."), catalog.signInError && !signingIn && /* @__PURE__ */ h("p", { role: "alert", className: "text-body-sm text-danger", style: { margin: 0 } }, "Couldn't sign in: ", catalog.signInError), /* @__PURE__ */ h("p", { className: "text-body-sm text-subtle", style: { margin: 0 } }, TITLE, " runs Google's Antigravity CLI with the sign-in on this computer, so your Gemini Enterprise license or Google AI Pro or Ultra plan is used, not an API key, with every model it includes. The sign-in is shared with agy in a terminal and with the Antigravity app.")), ready && /* @__PURE__ */ h(SettingsGroup, null, /* @__PURE__ */ h(PreferenceRow, { title: "Default model", trailing: /* @__PURE__ */ h(DefaultControl, null) })), /* @__PURE__ */ h("div", { style: { ...row, justifyContent: "flex-end" } }, /* @__PURE__ */ h(Button, { onClick: onClose }, ready ? "Done" : "Cancel"), ready && catalog.canSwitch && signIns.map((item) => /* @__PURE__ */ h(
+    Button,
+    {
+      key: item.id,
+      variant: free ? "prominent" : "subtle",
+      loading: signingIn,
+      onClick: () => signIn(item.id, true)
+    },
+    item.id === current ? "Switch account" : item.label
+  )), !ready && signIns.map((item, index) => /* @__PURE__ */ h(
+    Button,
+    {
+      key: item.id,
+      variant: index === signIns.length - 1 ? "prominent" : "subtle",
+      loading: signingIn,
+      disabled: checking,
+      onClick: () => signIn(item.id, false)
+    },
+    item.label
+  )), !ready && /* @__PURE__ */ h(Button, { variant: catalog.canSignIn ? "subtle" : "prominent", loading: checking, disabled: signingIn, onClick: catalog.retry }, "Check again")));
 }
 var providerOf = () => ({
   // Stable until the catalog changes: it is replaced, never changed.
@@ -2839,11 +3001,28 @@ function apply(ctx) {
   });
   agents.register({
     id: TYPE_ID,
+    // What Buzz's own harnesses declare, where a plugin can do it too:
+    // each turn hands over only while its trigger is still wanted; routed
+    // task subthreads; plugins' notes in each turn; a conversation's own
+    // folder and prompt sections; Antigravity's skills in the composer.
+    supportsGuardedWake: true,
+    invocationRouting: true,
+    notes: true,
+    conversationFolders: true,
+    conversationSections: true,
+    skillFolders: [...SKILL_FOLDERS],
+    timeoutMs: HANDOVER_MS,
     title: TITLE,
     icon: HarnessIcon,
     description: "Google's Antigravity agent on this computer, on your own Google AI Pro or Ultra plan. Each thread it is mentioned in is one continuing session.",
     defaults: () => ({ config: { ...DEFAULTS } }),
-    summary: (agent) => readConfig(agent.config).model || TITLE,
+    summary: (agent) => {
+      const model = readConfig(agent.config).model;
+      return model && runtime.catalog.snapshot().models.find((item) => item.id === model)?.label || model || TITLE;
+    },
+    // What agent_read shows of the agent's model and thinking, from what is
+    // known now; nothing is read for it.
+    readModelSettings: (saved) => runtime.modelSettings(readConfig(saved)),
     // New agent
     Create,
     CreateAction,

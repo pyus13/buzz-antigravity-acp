@@ -1,5 +1,28 @@
 # Changelog
 
+## 2.1.0
+
+- **Sign in with Gemini Enterprise.** A work account with a company Gemini
+  Enterprise license gets every model the license includes: Gemini 4 Neon,
+  Carbon, Argon and Hydrogen, Gemini 3.8, 3.7 and 3.6 Flash, Gemini 3.1 Pro and
+  Orchestrator, each with its own thinking levels. It is the sign-in the
+  Antigravity app's "Use a Google Cloud project" uses. Settings → Agent setup
+  offers it beside Sign in with Google, and switches between them.
+- **Buzz's system prompt stays current.** Buzz builds it again every turn
+  (memory, team, instructions, the owner's sections); a running session is
+  given the new one with its next message, and keeps going. Only a new
+  workspace or scope starts a new session.
+- **More of what Buzz's own harnesses do:** conversation folders, each
+  conversation's own prompt sections, plugins' notes, routed task subthreads,
+  guarded wakes, model routes, Buzz-tool steps marked as Buzz's, the session's
+  context size for Buzz's tools, Antigravity's skills in the composer, and the
+  agent's model settings for `agent_read`.
+- **Where Antigravity can't reach Buzz's tools** (Gemini Enterprise keeps MCP
+  servers off until an admin allows them), the agent's final message is
+  posted as its reply, Buzz's prompt says it has no tools, and Agent setup
+  says what the admin needs to turn on.
+- Gemini Enterprise has no Auto permission mode: Auto runs as Accept edits there.
+
 ## 2.0.0
 
 **Gemini (ACP) is now Antigravity (ACP).** Google replaced Gemini CLI with

@@ -81,7 +81,7 @@ export function stepOf(update) {
   switch (update?.sessionUpdate) {
     case "tool_call": {
       const buzz = buzzToolOf(update);
-      if (buzz) return { tool: buzz };
+      if (buzz) return { tool: buzz, buzz: true };
       const name = toolNameOf(update);
       const tool = TOOL_LABELS[name] ?? KIND_LABELS[update.kind] ?? (name || "Tool");
       const input = update.rawInput && typeof update.rawInput === "object" ? update.rawInput : {};
@@ -137,10 +137,17 @@ export const optionOf = (configOptions, category) =>
 /** The plan an answer says the signed-in account is on, if it says. */
 export function tierOf(answer) {
   const tier = answer?._meta?.antigravity?.tier;
-  return tier && typeof tier === "object" && typeof tier.name === "string"
-    ? { id: typeof tier.id === "string" ? tier.id : "", name: tier.name, ...(typeof tier.upgradeUri === "string" ? { upgradeUri: tier.upgradeUri } : {}) }
-    : undefined;
+  if (!tier || typeof tier !== "object" || typeof tier.name !== "string") return undefined;
+  const id = typeof tier.id === "string" ? tier.id : "";
+  // Antigravity sometimes names a plan by its id.
+  const name = tier.name === id ? (TIER_NAMES[id] ?? id) : tier.name;
+  return { id, name, ...(typeof tier.upgradeUri === "string" && tier.upgradeUri ? { upgradeUri: tier.upgradeUri } : {}) };
 }
+const TIER_NAMES = Object.freeze({
+  "free-tier": "Antigravity Starter Quota",
+  "gcp-ge-standard-tier": "Gemini Enterprise Standard",
+  "gcp-ge-plus-tier": "Gemini Enterprise Plus",
+});
 
 const count = (value) => (typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0);
 

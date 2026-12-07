@@ -283,13 +283,15 @@ describe("Agent setup", () => {
     await render(<ProviderDialogBody onClose={() => {}} />);
     await settle();
     await settle();
-    expect(container.textContent).toContain("This Google account has no Google AI Pro or Ultra plan");
-    agy.state.tier = { id: "g1-pro-tier", name: "Google AI Pro" };
-    await act(async () => [...container.querySelectorAll("button")].find((b) => b.textContent.includes("Switch account")).click());
+    expect(container.textContent).toContain("This account has no plan Antigravity counts");
+    // A work account signs in with its Gemini Enterprise license instead.
+    await act(async () => [...container.querySelectorAll("button")].find((b) => b.textContent === "Sign in with Gemini Enterprise").click());
     await settle();
     await settle();
-    expect(agy.state.calls.map((call) => call.method)).toEqual(expect.arrayContaining(["logout", "authenticate"]));
-    expect(container.textContent).toContain("Signed in with Google · Google AI Pro.");
+    const calls = agy.state.calls.filter((call) => call.method === "logout" || call.method === "authenticate");
+    expect(calls.map((call) => call.method)).toEqual(["logout", "authenticate"]);
+    expect(calls[1].params).toEqual({ methodId: "oauth-business" });
+    expect(container.textContent).toContain("Signed in with Gemini Enterprise · Gemini Enterprise Standard.");
   });
 
   it("signs in with Google when signed out", async () => {

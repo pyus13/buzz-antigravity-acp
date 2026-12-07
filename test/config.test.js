@@ -5,6 +5,7 @@ import {
   DEFAULTS,
   describeMigration,
   readConfig,
+  sameShape,
   sessionShape,
   SYNCED_SCHEMA,
   withSyncedSettings,
@@ -46,12 +47,17 @@ describe("synced settings", () => {
 });
 
 describe("sessionShape", () => {
-  it("changes with instructions, workspace or scope, not model or mode", () => {
+  it("changes with the workspace or scope, not instructions, model or mode", () => {
     const base = readConfig({});
-    expect(sessionShape({ ...base, model: "auto", mode: "plan" })).toBe(sessionShape(base));
-    expect(sessionShape({ ...base, instructions: "new" })).not.toBe(sessionShape(base));
+    expect(sessionShape({ ...base, model: "auto", mode: "plan", instructions: "new" })).toBe(sessionShape(base));
     expect(sessionShape({ ...base, workspace: "~/w" })).not.toBe(sessionShape(base));
     expect(sessionShape({ ...base, scope: "channel" })).not.toBe(sessionShape(base));
+  });
+
+  it("keeps a session saved before 2.1 on its workspace and scope", () => {
+    const old = JSON.stringify(["old instructions", "~/.buzz", "thread"]);
+    expect(sameShape(old, JSON.stringify(["/home/test/.buzz", "thread"]))).toBe(true);
+    expect(sameShape(old, JSON.stringify(["/home/test/.buzz", "channel"]))).toBe(false);
   });
 });
 

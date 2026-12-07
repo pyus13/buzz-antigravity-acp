@@ -201,6 +201,8 @@ const kit = {
   },
   async reply(agent, conversation, text, options) {
     replies.push({ conversation: conversation.key, text, options });
+    // A reply the harness posts for the agent counts as what it said.
+    if (!options?.notifyOwner) sent.push({ conversation: conversation.key, text, posted: true });
     log("REPLY", conversation.key, text.slice(0, 300));
   },
 };
@@ -282,6 +284,9 @@ try {
     const models = await registered.models({ config: {} });
     log("models", models.current, models.models.map((m) => m.id).join(" "));
     expect(models.models.length > 0, "models are discovered");
+    for (const model of models.models) log("  ", model.id, model.label, `[${model.efforts.map((e) => e.id).join("/")}]`);
+    if (process.env.E2E_EXPECT_MODEL)
+      expect(models.models.some((m) => m.id === process.env.E2E_EXPECT_MODEL), `${process.env.E2E_EXPECT_MODEL} is offered`);
   }
   if (want("turn")) {
     const first = delivery("Say the word 'alpha' to me.");

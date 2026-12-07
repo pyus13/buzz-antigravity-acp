@@ -5,15 +5,22 @@
 <h1 align="center">Antigravity (ACP) for Buzz</h1>
 
 <p align="center">
-  Run your <a href="https://github.com/block/buzz-app">Buzz</a> agents on Google's <a href="https://antigravity.google">Antigravity CLI</a>, paid for by your own <b>Google AI Pro or Ultra</b> plan. No API key.
+  Run your <a href="https://github.com/block/buzz-app">Buzz</a> agents on Google's <a href="https://antigravity.google">Antigravity CLI</a>, paid for by your company's <b>Gemini Enterprise</b> license or your own <b>Google AI Pro or Ultra</b> plan. No API key.
 </p>
 
 ---
 
 Google replaced Gemini CLI with Antigravity CLI (`agy`), and since June 18, 2026 Pro and Ultra plans
 only work through Antigravity. This plugin runs `agy` as an
-[Agent Client Protocol](https://agentclientprotocol.com) server (`agy acp`), signed in with your Google
-account, so your agents use your plan's quota and every model it includes: Gemini, Claude and GPT-OSS.
+[Agent Client Protocol](https://agentclientprotocol.com) server (`agy acp`), signed in with your Gemini
+Enterprise license or Google account, so your agents get every model it includes, such as Gemini 4
+Neon, Carbon and Argon, and run like Buzz's own Claude and Codex agents.
+
+| Sign-in | Who it's for | Models |
+|---|---|---|
+| **Gemini Enterprise** | A work account your company gave a Gemini Enterprise license (what the Antigravity app calls *Use a Google Cloud project*) | Everything the license includes, such as Gemini 4 Neon, Carbon, Argon, Hydrogen, 3.x Flash and 3.1 Pro |
+| **Google** | A personal account with Google AI Pro or Ultra | Your plan's models |
+| **Google, no plan** | Any other account, Google Workspace ones included | Antigravity's free quota: Gemini 4 Hydrogen |
 
 ## Quick start
 
@@ -30,17 +37,18 @@ account, so your agents use your plan's quota and every model it includes: Gemin
    | Repository | `pyus13/buzz-antigravity-acp` |
    | Folder | `plugin` |
 
-3. **Sign in:** Settings → Agent setup → **Antigravity (ACP)** → **Sign in with Google**, and finish in
-   your browser with the Google account that has your Pro or Ultra plan. Or run `agy` once in a
-   terminal and sign in there; both share the sign-in.
+3. **Sign in:** Settings → Agent setup → **Antigravity (ACP)** → **Sign in with Gemini Enterprise**
+   (work license) or **Sign in with Google** (Pro or Ultra), and finish in your browser. Or run `agy`
+   in a terminal and sign in there; both share the sign-in.
 
 4. **Create an agent** with Harness **Antigravity (ACP)** and mention it.
 
 ## What you get
 
 - Mentions, wakes, watches and timers, with every Buzz tool
-- Model and thinking pickers with the models your plan includes, steering, Stop, new session and compact
-- Sessions that resume after a restart
+- Model and thinking pickers with the models your license or plan includes, steering, Stop, new session and compact
+- Sessions that resume after a restart, and keep going when memory or instructions change
+- Buzz's memory, team, per-conversation instructions and sections, plugins' notes, conversation folders and task subthreads, as Buzz's own harnesses have them
 - An Activity tab with each conversation's transcript, in Buzz's own transcript view
 - Usage per session, in Buzz's usage views
 - Settings → Agent setup shows your plan, and **Switch account** moves to another Google account
@@ -61,7 +69,8 @@ account, so your agents use your plan's quota and every model it includes: Gemin
 |---|---|
 | *needs Google's Antigravity CLI* | Run the install command above, then **Check again** in Settings → Agent setup. |
 | *Sign in to Antigravity* | Press **Sign in with Google** in Settings → Agent setup, or run `agy` and sign in. |
-| *no Google AI Pro or Ultra plan* | The signed-in account has no plan, so agents use Antigravity's free quota. Google Workspace (work) accounts don't include one. Press **Switch account** and sign in with the account that has your plan. |
+| *no plan Antigravity counts*, only Hydrogen | A Google Workspace plan doesn't count. Press **Sign in with Gemini Enterprise** if your company gives you a license, or sign in with a personal Pro or Ultra account. |
+| *can't reach Buzz's tools* | Gemini Enterprise keeps MCP servers off until an admin turns them on: Google Cloud console → Gemini Enterprise → Settings → AI developer tools → MCP servers, allowing a remote server with id `buzz`. Until then, agents reply with their final message but can't use Buzz's other tools, and timers and watches can't post. |
 | *could not finish: …* | The text after the colon is Antigravity's own error, such as a used-up quota. |
 
 <details>

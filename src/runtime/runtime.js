@@ -104,6 +104,40 @@ export class Runtime {
     return list;
   }
 
+  /** Whether Antigravity reaches Buzz's tools, as the last session showed.
+   * Gemini Enterprise turns MCP servers off until an admin allows them. */
+  get toolsBlocked() {
+    return Boolean(this.catalog.snapshot().toolsBlocked);
+  }
+
+  toolsUnreachable(blocked) {
+    if (blocked !== this.toolsBlocked) this.catalog.set({ toolsBlocked: blocked });
+  }
+
+  /** The agent's model and thinking as agent_read shows them: its own
+   * choice, else this device's default, else Antigravity's. */
+  modelSettings(settings) {
+    const defaults = this.defaults.snapshot();
+    const fallback = this.catalog.snapshot().default;
+    const setting = (own, device, provider) =>
+      own
+        ? { source: "configured", value: own, resolved: { value: own, source: "configured" } }
+        : {
+            source: "default",
+            resolved: device
+              ? { value: device, source: "device" }
+              : provider
+                ? { value: provider, source: "provider" }
+                : { unavailable: "not-loaded" },
+          };
+    const model = settings.model || defaults.model || fallback;
+    const effort = this.catalog.snapshot().models.find((item) => item.id === model)?.effort;
+    return {
+      model: setting(settings.model, defaults.model, fallback),
+      effort: setting(settings.effort, !settings.model || settings.model === defaults.model ? defaults.effort : "", effort),
+    };
+  }
+
   /** A conversation's transcript, as Buzz's transcript view reads it. */
   transcript(agentKey, conversationKey) {
     return this.transcripts.read(agentKey, conversationKey);

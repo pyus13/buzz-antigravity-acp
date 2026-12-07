@@ -99,6 +99,124 @@ describe("a mention", () => {
   });
 });
 
+describe("Buzz's system prompt and conversations", () => {
+  it("gives a running session Buzz's new system prompt when it changes, without a new session", async () => {
+    const kit = fakeKit();
+    let memory = "likes tea";
+    kit.systemPrompt.mockImplementation(async () => `system\nmemory: ${memory}`);
+    const { runtime, agy } = setup({ kit });
+    const run = async (text, config) => {
+      const message = mention(text, { root: "t", config });
+      await runtime.run(message.delivery);
+      expect(await settle(message)).toEqual({ ok: true });
+    };
+    await run("one");
+    const session = agy.state.sessions.get("s1");
+    expect(session.system).toBe("system\nmemory: likes tea");
+    await run("two");
+    expect(session.prompts[1]).not.toMatch(/system-prompt-update/);
+    memory = "likes coffee";
+    await run("three", { instructions: "Review PRs" });
+    expect(agy.state.sessions.size).toBe(1);
+    expect(session.prompts[2]).toMatch(/^<system-prompt-update>[\s\S]*memory: likes coffee[\s\S]*<\/system-prompt-update>\n\ncontext/);
+    await run("four");
+    expect(session.prompts[3]).not.toMatch(/system-prompt-update/);
+    // Built for the conversation, so its own sections are in it.
+    expect(kit.systemPrompt.mock.calls.at(-1)[1].conversation).toMatchObject({ key: "c1/t" });
+  });
+
+  it("runs a conversation Buzz gave a folder in that folder", async () => {
+    const { runtime, agy, agents, kit } = setup();
+    agents.conversationFolder = (key, place) => (place.root === "t" ? "/repos/app" : undefined);
+    const message = mention("x", { root: "t" });
+    await runtime.run(message.delivery);
+    await settle(message);
+    expect(agy.state.sessions.get("s1").cwd).toBe("/repos/app");
+    expect(kit.systemPrompt.mock.calls[0][1]).toMatchObject({ cwd: "/repos/app", workspace: "/home/test/.buzz" });
+  });
+
+  it("drops a wake no longer wanted at the hand-over, and marks the hand-over of one that is", async () => {
+    const { runtime, agy } = setup();
+    const gone = mention("late");
+    gone.delivery.current = () => false;
+    await runtime.run(gone.delivery);
+    expect(await settle(gone)).toEqual({ ok: true });
+    expect(gone.seen.ignored).toBe(1);
+    expect(agy.state.sessions.get("s1")?.prompts).toBeUndefined();
+    const wanted = mention("now");
+    let accepted = 0;
+    wanted.delivery.accepted = () => (accepted += 1);
+    await runtime.run(wanted.delivery);
+    await settle(wanted);
+    expect(accepted).toBe(1);
+  });
+
+  it("runs on the model and thinking a model route picks", async () => {
+    const { runtime, agy } = setup();
+    const message = mention("x");
+    message.delivery.route = async () => ({ model: "claude-opus-4-6-thinking" });
+    await runtime.run(message.delivery);
+    await settle(message);
+    expect(value(agy.state.sessions.get("s1"), "model")).toBe("claude-opus-4-6-thinking");
+  });
+
+  it("marks Buzz's own tools in its steps", async () => {
+    const { runtime } = setup();
+    const message = mention("x");
+    const origins = [];
+    message.delivery.step = (tool, target, origin) => origins.push([tool, origin]);
+    await runtime.run(message.delivery);
+    await settle(message);
+    expect(origins).toContainEqual(["send", "buzz"]);
+  });
+});
+
+describe("Gemini Enterprise", () => {
+  it("signs in with the license, and runs Auto as Accept edits where Enterprise offers no Auto", async () => {
+    const { runtime, agy } = setup();
+    await runtime.catalog.signIn({ method: "oauth-business", switching: true });
+    expect(runtime.catalog.snapshot()).toMatchObject({ readiness: "ready", tier: { name: "Gemini Enterprise Standard" } });
+    const message = mention("x", { config: { mode: "auto" }, synced: { mode: "auto" } });
+    await runtime.run(message.delivery);
+    expect(await settle(message)).toEqual({ ok: true });
+    const session = [...agy.state.sessions.values()].at(-1);
+    expect(value(session, "mode")).toBe("accept-edits");
+  });
+});
+
+describe("where Antigravity can't reach Buzz's tools", () => {
+  it("posts the agent's last message as its reply, and drops the tools from Buzz's prompt", async () => {
+    const script = {};
+    const { runtime, agy, kit } = setup({ script });
+    agy.state.mcpAllowed = false;
+    script.prompt = async (params, { update }) => {
+      update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Looking…" } });
+      update({ sessionUpdate: "tool_call", toolCallId: "r", name: "view_file", kind: "read", status: "in_progress" });
+      update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Here is the answer." } });
+      await tick(5);
+      return { stopReason: "end_turn" };
+    };
+    const message = mention("q", { root: "t" });
+    await runtime.run(message.delivery);
+    expect(await settle(message)).toEqual({ ok: true });
+    expect(kit.replies).toEqual([expect.objectContaining({ key: "c1/t", text: "Here is the answer." })]);
+    expect(runtime.catalog.snapshot().toolsBlocked).toBe(true);
+    const next = mention("again", { root: "u" });
+    await runtime.run(next.delivery);
+    await settle(next);
+    expect(kit.systemPrompt.mock.calls.at(-1)[1].tools).toBe(false);
+  });
+
+  it("posts nothing of its own where the agent replied with Buzz's tools", async () => {
+    const { runtime, kit } = setup();
+    const message = mention("q");
+    await runtime.run(message.delivery);
+    await settle(message);
+    expect(kit.replies).toHaveLength(0);
+    expect(runtime.catalog.snapshot().toolsBlocked).toBeFalsy();
+  });
+});
+
 describe("mid-turn messages and Stop", () => {
   it("steers a message into the running turn, which ends with that prompt's answer", async () => {
     const { runtime, agy, script } = setup();

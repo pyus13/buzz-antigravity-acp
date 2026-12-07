@@ -1,6 +1,6 @@
 {
   "name": "buzz-antigravity-acp",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "private": true,
   "description": "A Buzz harness plugin that runs Google's Antigravity CLI through the Agent Client Protocol, on your own Google AI Pro or Ultra plan.",
   "type": "module",

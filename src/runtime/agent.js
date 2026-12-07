@@ -101,9 +101,23 @@ export class AgentRuntime {
   }
 
   /** The conversation's Buzz tools, answered over MCP, for this turn. */
-  tools(agentHandle, conversation, cwd) {
+  tools(agentHandle, conversation, cwd, contextTokens) {
     const read = this.host.readFile && ((path) => this.host.readFile(path, { cwd }));
-    return this.kit.tools(agentHandle, conversation, read ? { read } : undefined);
+    return this.kit.tools(agentHandle, conversation, {
+      ...(read ? { read } : {}),
+      // The context the session used, which each message it posts carries.
+      ...(contextTokens ? { contextTokens } : {}),
+    });
+  }
+
+  /** The folder Buzz gave a conversation to work in, if it gave one. */
+  folderOf(conversation) {
+    const place = { channelId: conversation.channel, ...(conversation.root ? { root: conversation.root } : {}) };
+    try {
+      return this.runtime.agentsService.conversationFolder?.(this.key, place) || undefined;
+    } catch {
+      return undefined;
+    }
   }
 
   /** The permission mode of the session `sessionId` runs in, if known. */
@@ -243,21 +257,27 @@ export class AgentRuntime {
         const label = step && `${step.tool}\u0000${step.target ?? ""}`;
         if (!step || label === last) return;
         last = label;
-        delivery.step?.(step.tool, step.target);
+        delivery.step?.(step.tool, step.target, step.buzz ? "buzz" : undefined);
       });
       const started = {
         model: optionOf(created.configOptions, "model")?.currentValue,
         effort: optionOf(created.configOptions, "thought_level")?.currentValue,
       };
+      // On a model route, the route picks this turn's model and thinking.
+      const pick = delivery.route ? await delivery.route() : undefined;
+      if (delivery.route && !pick) return { ok: true };
       const options = await applyOptions(
         connection,
         sessionId,
         created.configOptions,
-        wantedOptions(delivery, settings, this.defaults, started),
+        wantedOptions(delivery, settings, this.defaults, started, pick),
       );
       const text = await prompt();
       if (text === undefined) return { ok: true };
       if (signal.aborted) return { ok: false, error: "The turn was stopped before it started" };
+      // The last check before the hand-over: a wake no longer wanted is dropped.
+      if (delivery.current && !delivery.current()) return { ok: true };
+      delivery.accepted?.();
       const cancel = () => connection.notify("session/cancel", { sessionId });
       signal.addEventListener("abort", cancel, { once: true });
       try {

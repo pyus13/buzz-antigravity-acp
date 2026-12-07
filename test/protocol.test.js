@@ -12,7 +12,7 @@ describe("steerPrompt", () => {
 describe("stepOf", () => {
   const call = (name, extra = {}) => stepOf({ sessionUpdate: "tool_call", name, ...extra });
   it("names Antigravity's tools and Buzz's, and what they act on", () => {
-    expect(call("mcp_buzz_send", { title: "Run mcp_buzz_send", kind: "other" })).toEqual({ tool: "send" });
+    expect(call("mcp_buzz_send", { title: "Run mcp_buzz_send", kind: "other" })).toEqual({ tool: "send", buzz: true });
     expect(call("view_file", { kind: "read", rawInput: { AbsolutePath: "/a/b/c.ts" } })).toEqual({ tool: "Read", target: "c.ts" });
     expect(call("run_command", { kind: "execute", rawInput: { CommandLine: "npm test" } })).toEqual({ tool: "Shell", target: "npm test" });
     expect(call("something_new", { kind: "edit", title: "x.js" })).toEqual({ tool: "Edit", target: "x.js" });

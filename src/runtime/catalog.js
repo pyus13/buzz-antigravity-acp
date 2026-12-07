@@ -5,13 +5,13 @@
 // runs Antigravity's own Google sign-in, in the browser.
 import { AcpConnection } from "../acp/connection.js";
 import { choicesOf, errorText, needsSignIn, optionOf, tierOf } from "../acp/protocol.js";
-import { CLOSE_TIMEOUT_MS, FREE_TIER, GOOGLE_LOGIN, SIGN_IN_TIMEOUT_MS, START_TIMEOUT_MS, TITLE } from "../constants.js";
+import { CLOSE_TIMEOUT_MS, FREE_TIER, GOOGLE_LOGIN, SIGN_IN_TIMEOUT_MS, SIGN_INS, START_TIMEOUT_MS, TITLE } from "../constants.js";
 import { DEFAULTS } from "../config.js";
 
 const CHECKING = Object.freeze({ readiness: "checking", models: [], loading: true });
 const SIGN_IN = "Sign in to Antigravity";
 const SIGN_IN_HOW =
-  "Sign in with the Google account that has your Google AI Pro or Ultra plan, or run agy in a terminal and sign in there, then check again.";
+  "Sign in with Gemini Enterprise if your company gives you a license, or with the Google account that has your Google AI Pro or Ultra plan. Or run agy in a terminal and sign in there, then check again.";
 const AUTH_URL = /https:\/\/accounts\.google\.com\/\S+/;
 const OFFERED = (level) => level.value !== "default";
 
@@ -96,7 +96,8 @@ export class Catalog {
           attentionLabel: SIGN_IN,
           attentionDescription: SIGN_IN_HOW,
           error: `${SIGN_IN} to choose a model.`,
-          canSignIn: connection.offersGoogleLogin,
+          canSignIn: signInsOf(connection).length > 0,
+          signIns: signInsOf(connection),
           signedOut: true,
           models: [],
         };
@@ -109,8 +110,9 @@ export class Catalog {
         readiness: "ready",
         models,
         default: optionOf(created.configOptions, "model")?.currentValue,
-        canSignIn: connection.offersGoogleLogin,
-        canSwitch: connection.offersGoogleLogin && connection.canLogOut,
+        canSignIn: signInsOf(connection).length > 0,
+        signIns: signInsOf(connection),
+        canSwitch: connection.canLogOut && signInsOf(connection).length > 0,
         ...(tier ? { tier } : {}),
       };
     } finally {
@@ -146,11 +148,12 @@ export class Catalog {
     return models;
   }
 
-  /** Signs in with a Google account in the browser, as `agy` does, then
-   * reads the catalog again. With `switching`, the signed-in account is
+  /** Signs in in the browser, as `agy` does, with a Google account
+   * (`oauth-personal`) or a Gemini Enterprise license (`oauth-business`),
+   * then reads the catalog again. With `switching`, the signed-in account is
    * signed out first, so another one can sign in. Antigravity keeps the
    * sign-in for every later start, the terminal's included. */
-  signIn({ switching = false } = {}) {
+  signIn({ switching = false, method = GOOGLE_LOGIN } = {}) {
     if (this.signingIn) return this.signingIn;
     this.set({ signingIn: true, signInError: undefined, signInUrl: undefined });
     this.signingIn = (async () => {
@@ -165,9 +168,10 @@ export class Catalog {
             if (url && url !== this.state.signInUrl) this.set({ signInUrl: url });
           },
         });
-        if (!connection.offersGoogleLogin) throw new Error("This Antigravity CLI does not offer sign-in with Google.");
+        const offered = signInsOf(connection).find((item) => item.id === method);
+        if (!offered) throw new Error(`This Antigravity CLI does not offer this sign-in.`);
         if (switching && connection.canLogOut) await connection.request("logout", {}, START_TIMEOUT_MS);
-        const answer = await connection.request("authenticate", { methodId: GOOGLE_LOGIN }, SIGN_IN_TIMEOUT_MS);
+        const answer = await connection.request("authenticate", { methodId: method }, SIGN_IN_TIMEOUT_MS);
         const tier = tierOf(answer);
         this.set({ signInUrl: undefined, ...(tier ? { tier } : {}) });
       } catch (error) {
@@ -186,3 +190,10 @@ export class Catalog {
 /** Whether the account's plan is Antigravity's free one: no Google AI Pro or
  * Ultra plan, as on a Google Workspace account. */
 export const onFreeTier = (state) => state?.tier?.id === FREE_TIER;
+
+/** The sign-ins Antigravity offers that Buzz runs in the browser: `{ id,
+ * label, plan }`, as SIGN_INS lists them. */
+export function signInsOf(connection) {
+  const offered = new Set((Array.isArray(connection.info?.authMethods) ? connection.info.authMethods : []).map((method) => method?.id));
+  return SIGN_INS.filter(([id]) => offered.has(id)).map(([id, label, plan]) => ({ id, label, plan }));
+}

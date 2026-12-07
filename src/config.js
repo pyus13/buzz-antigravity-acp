@@ -49,10 +49,24 @@ export function withSyncedSettings(config, settings) {
   return { ...config, ...synced };
 }
 
-/** What an Antigravity session is created from. When it changes, the conversation
- * starts a new session; model, thinking and permissions change in place. */
-export const sessionShape = (settings) =>
-  JSON.stringify([settings.instructions, settings.workspace, settings.scope]);
+/** Where an Antigravity session runs. When it changes, the conversation
+ * starts a new session. Instructions, memory and the rest of Buzz's system
+ * prompt reach a running session with its next turn; model, thinking and
+ * permissions change in place. */
+export const sessionShape = (settings, cwd = settings.workspace) => JSON.stringify([cwd, settings.scope]);
+
+/** Whether a saved session's shape still fits. One saved before 2.1, as
+ * `[instructions, workspace, scope]`, fits on its workspace and scope. */
+export function sameShape(saved, shape) {
+  if (saved === undefined || saved === shape) return true;
+  try {
+    const old = JSON.parse(saved);
+    const [cwd, scope] = JSON.parse(shape);
+    return Array.isArray(old) && old.length === 3 && old[2] === scope && (old[1] === cwd || cwd.endsWith(old[1].replace(/^~/, "")));
+  } catch {
+    return false;
+  }
+}
 
 /** Instructions and workspace move with an agent that changes harness, as
  * between Buzz's own harnesses. */

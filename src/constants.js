@@ -14,6 +14,16 @@ export const INSTALL_COMMAND = "curl -fsSL https://antigravity.google/cli/instal
 /** Antigravity's sign-in with a personal Google account: the one whose
  * Google AI Pro or Ultra plan pays for its agents. */
 export const GOOGLE_LOGIN = "oauth-personal";
+/** Antigravity's sign-in with a work account that has a Gemini Enterprise
+ * license, as the Antigravity app's "Use a Google Cloud project" does. */
+export const ENTERPRISE_LOGIN = "oauth-business";
+/** How Buzz offers each sign-in. */
+export const SIGN_INS = Object.freeze([
+  [GOOGLE_LOGIN, "Sign in with Google", "Google AI Pro or Ultra"],
+  [ENTERPRISE_LOGIN, "Sign in with Gemini Enterprise", "Gemini Enterprise"],
+]);
+/** Whether a plan is a Gemini Enterprise one (`gcp-ge-standard-tier`). */
+export const enterpriseTier = (tier) => typeof tier?.id === "string" && tier.id.startsWith("gcp-");
 /** The plan Antigravity gives an account with no Google AI Pro or Ultra
  * plan, such as a Google Workspace account. */
 export const FREE_TIER = "free-tier";
@@ -30,6 +40,9 @@ export const MODES = Object.freeze([
 ]);
 /** The Antigravity mode for a Buzz permission mode. */
 export const agentMode = (mode) => MODES.find(([id]) => id === mode)?.[3] ?? "accept-edits";
+/** The mode a permission mode runs in where Antigravity doesn't offer its
+ * own: Gemini Enterprise has no Auto. */
+export const FALLBACK_MODE = "accept-edits";
 
 export const SCOPES = Object.freeze([
   ["thread", "One session per thread"],
@@ -50,6 +63,12 @@ export const ADAPTER_ENV = Object.freeze({
 
 /** How long Antigravity may take to start, open a session or change one. */
 export const START_TIMEOUT_MS = 120_000;
+/** How long Buzz waits for a message to be handed to Antigravity, as for
+ * Buzz's Claude. */
+export const HANDOVER_MS = 2 * 60_000;
+/** Folders whose `<name>/SKILL.md` skills Antigravity loads, which Buzz's
+ * composer offers after `/`. */
+export const SKILL_FOLDERS = Object.freeze(["~/.gemini/config/skills", "~/.gemini/antigravity/skills", "~/.agents/skills"]);
 /** How long closing a session may take before it is left to the process. */
 export const CLOSE_TIMEOUT_MS = 30_000;
 /** How long signing in in the browser may take. */
