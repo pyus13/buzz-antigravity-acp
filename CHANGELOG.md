@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.1.1
+
+- **A fresh logo:** a planet lifting off an upward chevron, in the plugin list, the
+  Harness picker and beside each model.
+
 ## 2.1.0
 
 - **Sign in with Gemini Enterprise.** A work account with a company Gemini

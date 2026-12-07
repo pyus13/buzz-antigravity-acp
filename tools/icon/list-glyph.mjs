@@ -1,6 +1,6 @@
-// The plugin-list icon: Antigravity's rising arch with a small sparkle above
-// it, in the frosted, inflated material of Buzz's bundled plugin icons, on
-// transparency (Buzz draws the tile).
+// The plugin-list icon: an orb lifting off a bold upward chevron, with a
+// faint orbit ring, in the frosted, inflated material of Buzz's bundled
+// plugin icons, on transparency (Buzz draws the tile).
 const S = 512;
 const C = S / 2;
 const f = (n) => Number(n.toFixed(2));
@@ -43,9 +43,12 @@ export const glyph = `<svg xmlns="http://www.w3.org/2000/svg" width="${S}" heigh
     </filter>
   </defs>
   <g filter="url(#puffy)">
-    <path d="M${C - 128} ${C + 150} C${C - 128} ${C - 60} ${C - 70} ${C - 120} ${C} ${C - 120} C${C + 70} ${C - 120} ${C + 128} ${C - 60} ${C + 128} ${C + 150}" fill="none" stroke="url(#frost)" stroke-width="78" stroke-linecap="round"/>
+    <path d="M${C - 172} ${C + 150} L${C} ${C + 50} L${C + 172} ${C + 150}" fill="none" stroke="url(#frost)" stroke-width="70" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="${C}" cy="${C - 112}" r="64" fill="url(#frost)"/>
+    <ellipse cx="${C}" cy="${C - 112}" rx="118" ry="28" fill="none" stroke="url(#frost)" stroke-opacity="0.6" stroke-width="12" transform="rotate(-12 ${C} ${C - 112})"/>
     <g fill="url(#frost)">
-      <path d="${sparkle(C + 150, C - 160, 46, 0.16)}"/>
+      <path d="${sparkle(C + 170, C - 190, 32, 0.16)}"/>
+      <path d="${sparkle(C - 176, C - 40, 20, 0.16)}"/>
     </g>
   </g>
 </svg>`;

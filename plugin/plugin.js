@@ -1,4 +1,4 @@
-// Antigravity (ACP) for Buzz 2.1.0. Built from src/ by scripts/build.mjs; edit the sources, not this file.
+// Antigravity (ACP) for Buzz 2.1.1. Built from src/ by scripts/build.mjs; edit the sources, not this file.
 
 // src/constants.js
 var TYPE_ID = "antigravity-acp";
@@ -282,7 +282,7 @@ function promptSections(text) {
 }
 
 // src/acp/connection.js
-var CLIENT_INFO = { name: "buzz-antigravity-acp", version: true ? "2.1.0" : "dev" };
+var CLIENT_INFO = { name: "buzz-antigravity-acp", version: true ? "2.1.1" : "dev" };
 var AcpConnection = class _AcpConnection {
   /** Starts Antigravity CLI in `cwd` and completes the ACP handshake. With an
    * `agent`, the process carries a Buzz credential that acts as that agent,
@@ -2114,10 +2114,10 @@ var Runtime = class {
 };
 
 // src/assets/antigravity-logo.svg
-var antigravity_logo_default = 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">%0A  <defs><linearGradient id="am-fill" x1="5" y1="0" x2="27" y2="0" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="%234285F4"/><stop offset="0.35" stop-color="%2334A853"/><stop offset="0.68" stop-color="%23FBBC04"/><stop offset="1" stop-color="%23EA4335"/></linearGradient></defs>%0A  <path d="M6.5 27 C6.5 11 11 5 16 5 C21 5 25.5 11 25.5 27" fill="none" stroke="url(%23am-fill)" stroke-width="5" stroke-linecap="round"/>%0A</svg>';
+var antigravity_logo_default = 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">%0A  <defs><linearGradient id="am-arc" x1="4" y1="0" x2="28" y2="0" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="%234285F4"/><stop offset="0.38" stop-color="%2334A853"/><stop offset="0.7" stop-color="%23FBBC04"/><stop offset="1" stop-color="%23EA4335"/></linearGradient><radialGradient id="am-orb" cx="14.39" cy="5.790000000000001" r="6.4399999999999995" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="%238AB4FF"/><stop offset="1" stop-color="%231A5FE0"/></radialGradient></defs>%0A  <path d="M3.5 25.5 L16 17 L28.5 25.5" fill="none" stroke="url(%23am-arc)" stroke-width="4.6" stroke-linecap="round" stroke-linejoin="round"/>%0A  <circle cx="16" cy="7.4" r="4.6" fill="url(%23am-orb)"/>%0A</svg>';
 
 // src/assets/harness-mark.svg
-var harness_mark_default = 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">%0A  <defs>%0A    <linearGradient id="ah-fill" x1="3" y1="0" x2="25" y2="0" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="%234285F4"/><stop offset="0.35" stop-color="%2334A853"/><stop offset="0.68" stop-color="%23FBBC04"/><stop offset="1" stop-color="%23EA4335"/></linearGradient>%0A    <mask id="ah-cut"><rect width="32" height="32" fill="%23fff"/><circle cx="25.3" cy="25.3" r="7.15" fill="%23000"/></mask>%0A  </defs>%0A  <path d="M4.5 26 C4.5 10 9 4 14 4 C19 4 23.5 10 23.5 26" fill="none" stroke="url(%23ah-fill)" stroke-width="5" stroke-linecap="round" mask="url(%23ah-cut)"/>%0A  <circle cx="25.3" cy="25.3" r="5.9" fill="%234285F4"/>%0A  <g transform="translate(25.3 25.3)"><path d="M0 -2.85 V2.85 M-2.85 0 H2.85" stroke="%23F5F8FF" stroke-width="1.6" stroke-linecap="round"/></g>%0A</svg>';
+var harness_mark_default = 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">%0A  <defs>%0A    <linearGradient id="ah-arc" x1="2" y1="0" x2="26" y2="0" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="%234285F4"/><stop offset="0.38" stop-color="%2334A853"/><stop offset="0.7" stop-color="%23FBBC04"/><stop offset="1" stop-color="%23EA4335"/></linearGradient><radialGradient id="ah-orb" cx="12.46" cy="5.46" r="6.16" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="%238AB4FF"/><stop offset="1" stop-color="%231A5FE0"/></radialGradient>%0A    <mask id="ah-cut"><rect width="32" height="32" fill="%23fff"/><circle cx="25.3" cy="25.3" r="7.15" fill="%23000"/></mask>%0A  </defs>%0A  <g mask="url(%23ah-cut)"><path d="M2.5 24.5 L14 16.5 L25.5 24.5" fill="none" stroke="url(%23ah-arc)" stroke-width="4.6" stroke-linecap="round" stroke-linejoin="round"/>%0A  <circle cx="14" cy="7" r="4.4" fill="url(%23ah-orb)"/></g>%0A  <circle cx="25.3" cy="25.3" r="5.9" fill="%231A5FE0"/>%0A  <g transform="translate(25.3 25.3)"><path d="M0 -2.85 V2.85 M-2.85 0 H2.85" stroke="%23F5F8FF" stroke-width="1.6" stroke-linecap="round"/></g>%0A</svg>';
 
 // src/ui/react.js
 var React;
