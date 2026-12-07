@@ -33,9 +33,13 @@ export class Catalog {
     this.notify();
   }
 
-  /** The plan a session said the account is on, once it changes. */
+  /** The plan a session said the account is on, once it changes. Another
+   * plan means another sign-in, with other models: read them again. */
   sawTier(tier) {
-    if (tier.id !== this.state.tier?.id || tier.name !== this.state.tier?.name) this.set({ tier });
+    if (tier.id === this.state.tier?.id && tier.name === this.state.tier?.name) return;
+    const changed = Boolean(this.state.tier) && tier.id !== this.state.tier.id;
+    this.set({ tier });
+    if (changed && !this.reading && !this.signingIn) void this.check();
   }
 
   /** Reads the catalog the first time anyone asks for it. */

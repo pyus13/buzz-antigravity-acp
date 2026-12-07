@@ -3,7 +3,7 @@
 // arrives mid-turn is steered into it, and an idle session closes until it
 // is needed.
 import { choicesOf, errorText, observationsOf, optionOf, steerPrompt, stepOf, tierOf } from "../acp/protocol.js";
-import { agentMode, CLOSE_TIMEOUT_MS, FALLBACK_MODE, IDLE_MS, MODES, START_TIMEOUT_MS, TITLE } from "../constants.js";
+import { agentMode, CLOSE_TIMEOUT_MS, FALLBACK_MODE, FREE_TIER, IDLE_MS, MODES, START_TIMEOUT_MS, TITLE } from "../constants.js";
 import { sameShape, sessionShape } from "../config.js";
 
 export const STOPPED = Object.freeze({ ok: true, stopped: true });
@@ -62,7 +62,7 @@ export function sessionParams(cwd, mcp, system) {
  * lacks, or a value it does not offer, is left alone, except a synced one,
  * which stops the turn (NIP-AP: never replace a synced setting with a
  * default). Returns the session's options after. */
-export async function applyOptions(connection, sessionId, configOptions, wanted) {
+export async function applyOptions(connection, sessionId, configOptions, wanted, tier = undefined) {
   let options = configOptions;
   for (const [category, asked, synced, fallback] of wanted) {
     const option = optionOf(options, category);
@@ -70,6 +70,11 @@ export async function applyOptions(connection, sessionId, configOptions, wanted)
     const value = asked && !offered(asked) && fallback && offered(fallback) ? fallback : asked;
     if (!option || !value || option.currentValue === value) continue;
     if (!offered(value)) {
+      // On the free plan, a model missing is the sign-in's, not the agent's.
+      if (category === "model" && tier?.id === FREE_TIER)
+        throw new Error(
+          `Antigravity is signed in on its free plan (${tier.name}), which doesn't offer "${value}". Another Antigravity sign-in on this computer, such as agy in a terminal, can replace yours: sign it out there or quit it, then press Sign in with Gemini Enterprise (or Sign in with Google) in Settings → Agent setup.`,
+        );
       if (synced)
         throw new Error(
           `This agent's synced ${category === "thought_level" ? "thinking" : category} "${value}" isn't offered by ${TITLE}. Change it in Settings.`,
@@ -323,6 +328,7 @@ export class Conversation {
       this.record.sessionId,
       this.options,
       wantedOptions(delivery, settings, this.agent.defaults, this.started, pick),
+      this.tier,
     );
     this.mode = settings.mode;
     if (item.stopped) return STOPPED;
@@ -509,6 +515,7 @@ export class Conversation {
       this.record = { sessionId: opened.sessionId, at: Date.now(), system: fingerprint(system) };
     }
     const tier = tierOf(opened);
+    this.tier = tier;
     if (tier) this.agent.runtime.catalog.sawTier(tier);
     this.record.shape = shape;
     this.record.whole = this.whole;

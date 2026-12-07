@@ -172,6 +172,16 @@ describe("Buzz's system prompt and conversations", () => {
 });
 
 describe("Gemini Enterprise", () => {
+  it("says the sign-in fell back to the free plan when the agent's model is missing there", async () => {
+    const { runtime, agy } = setup();
+    agy.state.tier = { id: "free-tier", name: "Antigravity Starter Quota" };
+    const message = mention("x", { config: { model: "gemini-4-neon" }, synced: { model: "gemini-4-neon" } });
+    await runtime.run(message.delivery);
+    const result = await settle(message);
+    expect(result.error).toMatch(/signed in on its free plan \(Antigravity Starter Quota\), which doesn't offer "gemini-4-neon"/);
+    expect(result.error).toMatch(/Sign in with Gemini Enterprise/);
+  });
+
   it("signs in with the license, and runs Auto as Accept edits where Enterprise offers no Auto", async () => {
     const { runtime, agy } = setup();
     await runtime.catalog.signIn({ method: "oauth-business", switching: true });

@@ -1,7 +1,7 @@
 // One agent on this device: its Antigravity CLI process, its conversations
 // and their saved sessions, and its standalone (watch and timer) turns.
 import { AcpConnection } from "../acp/connection.js";
-import { errorText, observationsOf, optionOf, stepOf } from "../acp/protocol.js";
+import { errorText, observationsOf, optionOf, stepOf, tierOf } from "../acp/protocol.js";
 import { CLOSE_TIMEOUT_MS, START_TIMEOUT_MS, TITLE } from "../constants.js";
 import { readConfig } from "../config.js";
 import { applyOptions, Conversation, outcomeOf, sessionParams, turnText, wantedOptions } from "./conversation.js";
@@ -271,6 +271,7 @@ export class AgentRuntime {
         sessionId,
         created.configOptions,
         wantedOptions(delivery, settings, this.defaults, started, pick),
+        tierOf(created),
       );
       const text = await prompt();
       if (text === undefined) return { ok: true };

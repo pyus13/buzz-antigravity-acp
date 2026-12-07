@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.1.5
+
+- **A clear error when the sign-in falls back to the free plan.** agy keeps one
+  sign-in for the whole computer, and an `agy` left open in a terminal can
+  replace a Gemini Enterprise sign-in with its own each hour. An agent whose
+  model the free plan lacks now says so, and how to sign in again, instead of
+  asking to change its model. Agent setup reads the models again when the plan
+  changes.
+
 ## 2.1.4
 
 - **A new logo in muted colors:** a bell-curve arch with a small orb floating over

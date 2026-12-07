@@ -1,4 +1,4 @@
-// Antigravity (ACP) for Buzz 2.1.4. Built from src/ by scripts/build.mjs; edit the sources, not this file.
+// Antigravity (ACP) for Buzz 2.1.5. Built from src/ by scripts/build.mjs; edit the sources, not this file.
 
 // src/constants.js
 var TYPE_ID = "antigravity-acp";
@@ -282,7 +282,7 @@ function promptSections(text) {
 }
 
 // src/acp/connection.js
-var CLIENT_INFO = { name: "buzz-antigravity-acp", version: true ? "2.1.4" : "dev" };
+var CLIENT_INFO = { name: "buzz-antigravity-acp", version: true ? "2.1.5" : "dev" };
 var AcpConnection = class _AcpConnection {
   /** Starts Antigravity CLI in `cwd` and completes the ACP handshake. With an
    * `agent`, the process carries a Buzz credential that acts as that agent,
@@ -515,7 +515,7 @@ function sessionParams(cwd, mcp, system) {
     ...system ? { _meta: { antigravity: { systemPrompt: { append: system } } } } : {}
   };
 }
-async function applyOptions(connection, sessionId, configOptions, wanted) {
+async function applyOptions(connection, sessionId, configOptions, wanted, tier = void 0) {
   let options = configOptions;
   for (const [category, asked, synced, fallback] of wanted) {
     const option = optionOf(options, category);
@@ -523,6 +523,10 @@ async function applyOptions(connection, sessionId, configOptions, wanted) {
     const value = asked && !offered(asked) && fallback && offered(fallback) ? fallback : asked;
     if (!option || !value || option.currentValue === value) continue;
     if (!offered(value)) {
+      if (category === "model" && tier?.id === FREE_TIER)
+        throw new Error(
+          `Antigravity is signed in on its free plan (${tier.name}), which doesn't offer "${value}". Another Antigravity sign-in on this computer, such as agy in a terminal, can replace yours: sign it out there or quit it, then press Sign in with Gemini Enterprise (or Sign in with Google) in Settings \u2192 Agent setup.`
+        );
       if (synced)
         throw new Error(
           `This agent's synced ${category === "thought_level" ? "thinking" : category} "${value}" isn't offered by ${TITLE}. Change it in Settings.`
@@ -734,7 +738,8 @@ var Conversation = class {
       this.connection,
       this.record.sessionId,
       this.options,
-      wantedOptions(delivery, settings, this.agent.defaults, this.started, pick)
+      wantedOptions(delivery, settings, this.agent.defaults, this.started, pick),
+      this.tier
     );
     this.mode = settings.mode;
     if (item.stopped) return STOPPED;
@@ -901,6 +906,7 @@ ${prompt.text}` : prompt.text, settings.mode);
       this.record = { sessionId: opened.sessionId, at: Date.now(), system: fingerprint(system) };
     }
     const tier = tierOf(opened);
+    this.tier = tier;
     if (tier) this.agent.runtime.catalog.sawTier(tier);
     this.record.shape = shape;
     this.record.whole = this.whole;
@@ -1316,7 +1322,8 @@ var AgentRuntime = class {
         connection,
         sessionId,
         created.configOptions,
-        wantedOptions(delivery, settings, this.defaults, started, pick)
+        wantedOptions(delivery, settings, this.defaults, started, pick),
+        tierOf(created)
       );
       const text = await prompt();
       if (text === void 0) return { ok: true };
@@ -1379,9 +1386,13 @@ var Catalog = class {
     this.state = Object.freeze({ ...this.state, ...change });
     this.notify();
   }
-  /** The plan a session said the account is on, once it changes. */
+  /** The plan a session said the account is on, once it changes. Another
+   * plan means another sign-in, with other models: read them again. */
   sawTier(tier) {
-    if (tier.id !== this.state.tier?.id || tier.name !== this.state.tier?.name) this.set({ tier });
+    if (tier.id === this.state.tier?.id && tier.name === this.state.tier?.name) return;
+    const changed = Boolean(this.state.tier) && tier.id !== this.state.tier.id;
+    this.set({ tier });
+    if (changed && !this.reading && !this.signingIn) void this.check();
   }
   /** Reads the catalog the first time anyone asks for it. */
   ensure() {

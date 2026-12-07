@@ -71,6 +71,7 @@ Neon, Carbon and Argon, and run like Buzz's own Claude and Codex agents.
 | *Sign in to Antigravity* | Press **Sign in with Google** in Settings → Agent setup, or run `agy` and sign in. |
 | *no plan Antigravity counts*, only Hydrogen | A Google Workspace plan doesn't count. Press **Sign in with Gemini Enterprise** if your company gives you a license, or sign in with a personal Pro or Ultra account. |
 | *can't reach Buzz's tools* | Gemini Enterprise keeps MCP servers off until an admin turns them on: Google Cloud console → Gemini Enterprise → Settings → AI developer tools → MCP servers, allowing a remote server with id `buzz`. Until then, agents reply with their final message but can't use Buzz's other tools, and timers and watches can't post. |
+| *signed in on its free plan* | agy keeps one sign-in for the whole computer. An `agy` open in a terminal and signed in with Google refreshes that sign-in every hour and replaces Gemini Enterprise. Quit it (or `/logout` there and sign in with Gemini Enterprise), then press **Sign in with Gemini Enterprise** in Agent setup. |
 | *could not finish: …* | The text after the colon is Antigravity's own error, such as a used-up quota. |
 
 <details>
