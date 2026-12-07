@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.1.4
+
+- **A new logo in muted colors:** a bell-curve arch with a small orb floating over
+  its peak, slate blue with a softly tinted crown.
+
 ## 2.1.3
 
 - **A logo that floats:** the planet now hovers over the chevron, with lift streaks

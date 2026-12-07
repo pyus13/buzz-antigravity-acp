@@ -1,6 +1,9 @@
-// The plugin-list icon: an orb lifting off a bold upward chevron, with a
-// faint orbit ring, in the frosted, inflated material of Buzz's bundled
-// plugin icons, on transparency (Buzz draws the tile).
+// The plugin-list icon: the bell-curve arch with a small orb floating over
+// its peak, in the frosted, inflated material of Buzz's bundled plugin icons,
+// its crown softly tinted in muted hues, on transparency (Buzz draws
+// the tile).
+import { archPath } from "./harness-mark.mjs";
+
 const S = 512;
 const C = S / 2;
 const f = (n) => Number(n.toFixed(2));
@@ -42,19 +45,18 @@ export const glyph = `<svg xmlns="http://www.w3.org/2000/svg" width="${S}" heigh
       </feMerge>
     </filter>
   </defs>
-  <ellipse cx="${C}" cy="${C + 26}" rx="52" ry="10" fill="#1B2BB5" fill-opacity="0.3"/>
+  <defs>
+    <linearGradient id="crown" x1="${C - 120}" y1="0" x2="${C + 120}" y2="0" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#8CB5A4"/><stop offset="0.35" stop-color="#D6C392"/><stop offset="0.65" stop-color="#CF9A8E"/><stop offset="1" stop-color="#A79BCF"/></linearGradient>
+    <linearGradient id="crownfade" x1="0" y1="${C - 150}" x2="0" y2="${C + 20}" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#fff" stop-opacity="0.55"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+    <mask id="crownmask"><rect width="${S}" height="${S}" fill="url(#crownfade)"/></mask>
+  </defs>
   <g filter="url(#puffy)">
-    <path d="M${C - 172} ${C + 156} L${C} ${C + 56} L${C + 172} ${C + 156}" fill="none" stroke="url(#frost)" stroke-width="70" stroke-linecap="round" stroke-linejoin="round"/>
-    <g stroke="url(#frost)" stroke-linecap="round" fill="none">
-      <path d="M${C - 32} ${C - 40} v26" stroke-width="11" stroke-opacity="0.5"/>
-      <path d="M${C} ${C - 36} v36" stroke-width="11" stroke-opacity="0.65"/>
-      <path d="M${C + 32} ${C - 40} v26" stroke-width="11" stroke-opacity="0.5"/>
-    </g>
-    <circle cx="${C}" cy="${C - 124}" r="62" fill="url(#frost)"/>
-    <ellipse cx="${C}" cy="${C - 124}" rx="116" ry="27" fill="none" stroke="url(#frost)" stroke-opacity="0.6" stroke-width="12" transform="rotate(-12 ${C} ${C - 124})"/>
+    <path d="${archPath(C - 176, C - 150, 352, 320)}" fill="url(#frost)"/>
+    <path d="${archPath(C - 176, C - 150, 352, 320)}" fill="url(#crown)" mask="url(#crownmask)"/>
+    <circle cx="${C}" cy="${C - 202}" r="30" fill="url(#frost)"/>
     <g fill="url(#frost)">
-      <path d="${sparkle(C + 170, C - 196, 32, 0.16)}"/>
-      <path d="${sparkle(C - 178, C - 52, 20, 0.16)}"/>
+      <path d="${sparkle(C + 178, C - 186, 28, 0.16)}"/>
+      <path d="${sparkle(C - 184, C - 120, 18, 0.16)}"/>
     </g>
   </g>
 </svg>`;
