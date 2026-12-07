@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.1.3
+
+- **A logo that floats:** the planet now hovers over the chevron, with lift streaks
+  under it and its shadow below.
+
 ## 2.1.2
 
 - **The logo in the plugin's own colors:** indigo to coral, with a cyan orb, instead

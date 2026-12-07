@@ -42,13 +42,19 @@ export const glyph = `<svg xmlns="http://www.w3.org/2000/svg" width="${S}" heigh
       </feMerge>
     </filter>
   </defs>
+  <ellipse cx="${C}" cy="${C + 26}" rx="52" ry="10" fill="#1B2BB5" fill-opacity="0.3"/>
   <g filter="url(#puffy)">
-    <path d="M${C - 172} ${C + 150} L${C} ${C + 50} L${C + 172} ${C + 150}" fill="none" stroke="url(#frost)" stroke-width="70" stroke-linecap="round" stroke-linejoin="round"/>
-    <circle cx="${C}" cy="${C - 112}" r="64" fill="url(#frost)"/>
-    <ellipse cx="${C}" cy="${C - 112}" rx="118" ry="28" fill="none" stroke="url(#frost)" stroke-opacity="0.6" stroke-width="12" transform="rotate(-12 ${C} ${C - 112})"/>
+    <path d="M${C - 172} ${C + 156} L${C} ${C + 56} L${C + 172} ${C + 156}" fill="none" stroke="url(#frost)" stroke-width="70" stroke-linecap="round" stroke-linejoin="round"/>
+    <g stroke="url(#frost)" stroke-linecap="round" fill="none">
+      <path d="M${C - 32} ${C - 40} v26" stroke-width="11" stroke-opacity="0.5"/>
+      <path d="M${C} ${C - 36} v36" stroke-width="11" stroke-opacity="0.65"/>
+      <path d="M${C + 32} ${C - 40} v26" stroke-width="11" stroke-opacity="0.5"/>
+    </g>
+    <circle cx="${C}" cy="${C - 124}" r="62" fill="url(#frost)"/>
+    <ellipse cx="${C}" cy="${C - 124}" rx="116" ry="27" fill="none" stroke="url(#frost)" stroke-opacity="0.6" stroke-width="12" transform="rotate(-12 ${C} ${C - 124})"/>
     <g fill="url(#frost)">
-      <path d="${sparkle(C + 170, C - 190, 32, 0.16)}"/>
-      <path d="${sparkle(C - 176, C - 40, 20, 0.16)}"/>
+      <path d="${sparkle(C + 170, C - 196, 32, 0.16)}"/>
+      <path d="${sparkle(C - 178, C - 52, 20, 0.16)}"/>
     </g>
   </g>
 </svg>`;

@@ -1,5 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
-  <defs><linearGradient id="am-arc" x1="4" y1="0" x2="28" y2="0" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#5B5BF0"/><stop offset="0.4" stop-color="#9A5CF2"/><stop offset="0.72" stop-color="#D452D9"/><stop offset="1" stop-color="#FF7A8A"/></linearGradient><radialGradient id="am-orb" cx="14.39" cy="5.790000000000001" r="6.4399999999999995" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#9FF3FF"/><stop offset="1" stop-color="#1E9BD8"/></radialGradient></defs>
+  <defs><linearGradient id="am-arc" x1="4" y1="0" x2="28" y2="0" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#5B5BF0"/><stop offset="0.4" stop-color="#9A5CF2"/><stop offset="0.72" stop-color="#D452D9"/><stop offset="1" stop-color="#FF7A8A"/></linearGradient><radialGradient id="am-orb" cx="14.46" cy="4.66" r="6.16" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#9FF3FF"/><stop offset="1" stop-color="#1E9BD8"/></radialGradient></defs>
+  <ellipse cx="16" cy="15.1" rx="3.3000000000000003" ry="0.75" fill="#3A2C8F" fill-opacity="0.3"/>
   <path d="M3.5 25.5 L16 17 L28.5 25.5" fill="none" stroke="url(#am-arc)" stroke-width="4.6" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="16" cy="7.4" r="4.6" fill="url(#am-orb)"/>
+  <path d="M13.7 11.700000000000001 v1.4079999999999997" stroke="#7FD9F5" stroke-opacity="0.8" stroke-width="1.2" stroke-linecap="round"/><path d="M16 11.700000000000001 v2.0479999999999996" stroke="#7FD9F5" stroke-opacity="0.8" stroke-width="1.2" stroke-linecap="round"/><path d="M18.3 11.700000000000001 v1.4079999999999997" stroke="#7FD9F5" stroke-opacity="0.8" stroke-width="1.2" stroke-linecap="round"/>
+  <circle cx="16" cy="6.2" r="4.4" fill="url(#am-orb)"/>
 </svg>
