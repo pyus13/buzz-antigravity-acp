@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.1.2
+
+- **The logo in the plugin's own colors:** indigo to coral, with a cyan orb, instead
+  of Google's.
+
 ## 2.1.1
 
 - **A fresh logo:** a planet lifting off an upward chevron, in the plugin list, the

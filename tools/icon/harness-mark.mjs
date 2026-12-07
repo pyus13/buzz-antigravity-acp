@@ -1,12 +1,12 @@
 // The marks beside Antigravity in Buzz: an orb lifting off a bold upward
-// chevron, in Google's blue, green, yellow and red. Alone beside each model;
+// chevron, in the plugin's own indigo to coral, with a cyan orb. Alone beside each model;
 // with a "+" badge beside "Antigravity (ACP)" in the Harness picker, so it
 // reads as Antigravity, extended, at 20 px.
 
 const gradient = (id, x1, y1, x2, y2) =>
-  `<linearGradient id="${id}" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#4285F4"/><stop offset="0.38" stop-color="#34A853"/><stop offset="0.7" stop-color="#FBBC04"/><stop offset="1" stop-color="#EA4335"/></linearGradient>`;
+  `<linearGradient id="${id}" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#5B5BF0"/><stop offset="0.4" stop-color="#9A5CF2"/><stop offset="0.72" stop-color="#D452D9"/><stop offset="1" stop-color="#FF7A8A"/></linearGradient>`;
 const orbFill = (id, cx, cy, r) =>
-  `<radialGradient id="${id}" cx="${cx - r * 0.35}" cy="${cy - r * 0.35}" r="${r * 1.4}" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#8AB4FF"/><stop offset="1" stop-color="#1A5FE0"/></radialGradient>`;
+  `<radialGradient id="${id}" cx="${cx - r * 0.35}" cy="${cy - r * 0.35}" r="${r * 1.4}" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#9FF3FF"/><stop offset="1" stop-color="#1E9BD8"/></radialGradient>`;
 
 /** The chevron from (x0, y) up to the apex and down to (x1, y), and the orb
  * floating above the apex. */
@@ -35,7 +35,7 @@ export function harnessMark() {
     <mask id="ah-cut"><rect width="32" height="32" fill="#fff"/><circle cx="${bx}" cy="${by}" r="${br + 1.25}" fill="#000"/></mask>
   </defs>
   <g mask="url(#ah-cut)">${glyph("ah", 2.5, 25.5, 24.5, 16.5, orb)}</g>
-  <circle cx="${bx}" cy="${by}" r="${br}" fill="#1A5FE0"/>
+  <circle cx="${bx}" cy="${by}" r="${br}" fill="#5B5BF0"/>
   <g transform="translate(${bx} ${by})"><path d="M0 -2.85 V2.85 M-2.85 0 H2.85" stroke="#F5F8FF" stroke-width="1.6" stroke-linecap="round"/></g>
 </svg>`;
 }
