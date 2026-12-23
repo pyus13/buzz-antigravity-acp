@@ -1,0 +1,18 @@
+tagline: Run Antigravity in Buzz and redirect a task while it’s still running.
+description: |
+  Follow up in the same thread to steer a review or add context while Antigravity works.
+  Pick a model and thinking level, read the transcript in Activity, and see token usage
+  by session. You can resume a conversation after restarting Buzz.
+
+  Uses the local Antigravity CLI with your Google AI Pro, Ultra or Gemini Enterprise
+  sign-in. Review the permissions for your workspace before starting a task.
+category: agents
+tags: [gemini, acp, coding-agents]
+setup:
+  - title: Install the Antigravity CLI
+    detail: Make sure the agy command is available on the computer running Buzz.
+  - title: Sign in through Buzz
+    detail: Open Settings → Agent setup → Antigravity (ACP) and sign in with Google or Gemini Enterprise.
+links:
+  docs: https://github.com/pyus13/buzz-antigravity-acp#quick-start
+  support: https://github.com/pyus13/buzz-antigravity-acp/issues

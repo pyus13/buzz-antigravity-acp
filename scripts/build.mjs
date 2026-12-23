@@ -1,12 +1,9 @@
-// Bundles src/ into plugin/plugin.js: the one self-contained ES module Buzz
-// loads. Buzz loads it from a blob URL, so the output must import nothing.
-// `--check` fails when plugin/plugin.js is out of date with src/.
-import { readFileSync, writeFileSync } from "node:fs";
+// Buzz loads the bundle from a blob URL, so the output must import nothing.
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
-const out = `${root}plugin/plugin.js`;
 const check = process.argv.includes("--check");
 const { version } = JSON.parse(readFileSync(`${root}package.json`, "utf8"));
 
@@ -36,19 +33,20 @@ if (/^\s*import\s|\bimport\s*\(/m.test(code)) {
   console.error("plugin.js must not import anything");
   process.exit(1);
 }
-if (check) {
-  let current = "";
-  try {
-    current = readFileSync(out, "utf8");
-  } catch {
-    // Missing counts as stale.
+// The Marketplace checks the repository root. Existing installs track plugin/.
+const bundle = Buffer.from(code);
+for (const [path, bytes] of [
+  ["plugin/plugin.js", bundle],
+  ["plugin.js", bundle],
+  ["manifest.json", readFileSync(`${root}plugin/manifest.json`)],
+  ["icon.png", readFileSync(`${root}plugin/icon.png`)],
+]) {
+  const out = `${root}${path}`;
+  if (!check) {
+    writeFileSync(out, bytes);
+  } else if (!existsSync(out) || !readFileSync(out).equals(bytes)) {
+    console.error(`${path} is missing or out of date. Run npm run build.`);
+    process.exitCode = 1;
   }
-  if (current !== code) {
-    console.error("plugin/plugin.js is out of date: run npm run build");
-    process.exit(1);
-  }
-  console.log("plugin/plugin.js is up to date");
-} else {
-  writeFileSync(out, code);
-  console.log(`wrote plugin/plugin.js (${(code.length / 1024).toFixed(1)} KB)`);
 }
+if (!process.exitCode) console.log(check ? "Both plugin paths are up to date" : "Built the plugin at the root and in plugin/");

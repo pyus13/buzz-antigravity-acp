@@ -20,7 +20,7 @@ jobs:
       - run: npm ci
       - name: Tests
         run: npm test
-      - name: plugin/plugin.js matches src/
+      - name: Check the Marketplace and plugin/ builds
         run: npm run check
       - name: Icons match their sources
         run: npm run icons -- --check

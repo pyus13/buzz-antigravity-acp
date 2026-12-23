@@ -35,7 +35,7 @@ Neon, Carbon and Argon, and run like Buzz's own Claude and Codex agents.
    | Field | Value |
    |---|---|
    | Repository | `pyus13/buzz-antigravity-acp` |
-   | Folder | `plugin` |
+   | Folder | Leave blank on `main`, or use `plugin` for existing installs and older releases |
 
 3. **Sign in:** Settings → Agent setup → **Antigravity (ACP)** → **Sign in with Gemini Enterprise**
    (work license) or **Sign in with Google** (Pro or Ultra), and finish in your browser. Or run `agy`
@@ -91,14 +91,16 @@ To update, open the plugin in Settings → Plugins and choose **Update**.
 ```sh
 npm install
 npm test           # unit, runtime and UI tests
-npm run build      # src/ → plugin/plugin.js
+npm run build      # build both install paths
+npm run check      # verify the committed files match the build
 npm run test:e2e   # real Antigravity CLI and your sign-in, a few turns
 npm run icons      # redraw the icons
 npm run release    # dist/ for a GitHub release
 ```
 
-`src/` is bundled into the one file Buzz loads, `plugin/plugin.js`, which is committed so
-GitHub installs need no build. Edit `src/`, never the bundle.
+Buzz can install from the repository root or from `plugin/`. Edit the code in `src/`
+and the manifest in `plugin/manifest.json`. Commit the output of `npm run build`
+so both paths serve the same code, manifest and icon.
 
 | Path | Owns |
 |---|---|

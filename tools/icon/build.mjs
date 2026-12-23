@@ -11,10 +11,12 @@ import { tile } from "./list-tile.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const check = process.argv.includes("--check");
+const icon = Buffer.from(new Resvg(tile).render().asPng());
 const outputs = [
   ["src/assets/harness-mark.svg", Buffer.from(harnessMark())],
   ["src/assets/antigravity-logo.svg", Buffer.from(modelMark())],
-  ["plugin/icon.png", Buffer.from(new Resvg(tile).render().asPng())],
+  ["plugin/icon.png", icon],
+  ["icon.png", icon],
 ];
 
 let stale = false;

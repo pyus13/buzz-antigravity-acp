@@ -1,0 +1,27 @@
+{
+  "id": "local.antigravity-acp",
+  "name": "Antigravity (ACP)",
+  "apiVersion": 1,
+  "description": "Run Antigravity agents on your Google AI Pro or Ultra plan instead of an API key, through Google's Antigravity CLI and the Agent Client Protocol.",
+  "discovery": {
+    "category": "agents",
+    "tags": [
+      "code",
+      "coding-agents"
+    ]
+  },
+  "host": {
+    "processes": [
+      {
+        "id": "agy",
+        "program": "agy",
+        "args": [
+          "acp",
+          "--process-per-session"
+        ]
+      }
+    ],
+    "mcp": true,
+    "files": true
+  }
+}
