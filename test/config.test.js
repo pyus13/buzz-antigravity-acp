@@ -19,10 +19,12 @@ describe("readConfig", () => {
 
   it("keeps valid values and replaces invalid ones", () => {
     expect(
-      readConfig({ model: " gemini-3.8-flash ", effort: "low", mode: "auto", workspace: "  ", scope: "channel", instructions: "x" }),
-    ).toEqual({ model: "gemini-3.8-flash", effort: "low", mode: "auto", instructions: "x", workspace: "~/.buzz", scope: "channel" });
-    expect(readConfig({ mode: "yolo", scope: "everything", model: 3 })).toMatchObject({
-      mode: "bypassPermissions",
+      readConfig({ model: " gemini-3.8-flash ", effort: "low", mode: "bypassPermissions", approvals: "all", workspace: "  ", scope: "channel", instructions: "x" }),
+    ).toEqual({ model: "gemini-3.8-flash", effort: "low", mode: "bypassPermissions", approvals: "all", instructions: "x", workspace: "~/.buzz", scope: "channel" });
+    expect(readConfig({ mode: "plan" }).mode).toBe("plan");
+    expect(readConfig({ mode: "yolo", approvals: "nope", scope: "everything", model: 3 })).toMatchObject({
+      mode: "auto",
+      approvals: "buzz",
       scope: "thread",
       model: "",
     });
@@ -31,8 +33,9 @@ describe("readConfig", () => {
 
 describe("synced settings", () => {
   it("lists only the settings that may sync", () => {
-    expect(Object.keys(SYNCED_SCHEMA)).toEqual(["model", "effort", "scope", "mode"]);
+    expect(Object.keys(SYNCED_SCHEMA)).toEqual(["model", "effort", "scope", "mode", "approvals"]);
     expect(SYNCED_SCHEMA.mode).toContain("bypassPermissions");
+    expect(SYNCED_SCHEMA.approvals).toEqual(["buzz", "all"]);
   });
 
   it("takes synced values and keeps this device's for the rest", () => {
@@ -77,5 +80,7 @@ describe("changing harness", () => {
       { id: "sessions", label: "Sessions", isOverride: true, unchangedKey: "channel" },
       { id: "permissions", label: "Permissions", isOverride: false },
     ]);
+    expect(describeMigration({ mode: "bypassPermissions" }).find((row) => row.id === "permissions").isOverride).toBe(true);
+    expect(describeMigration({ mode: "auto", approvals: "all" }).find((row) => row.id === "permissions").isOverride).toBe(true);
   });
 });

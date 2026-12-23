@@ -62,12 +62,56 @@ describe("AcpConnection", () => {
     connection.onSession("s1", (update) => updates.push(update));
     adapter.emit({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "s1", update: { sessionUpdate: "x" } } });
     adapter.emit({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "s2", update: { sessionUpdate: "y" } } });
-    adapter.emit({ jsonrpc: "2.0", id: 7, method: "session/request_permission", params: { options: [{ kind: "allow_once", optionId: "ok" }] } });
+    adapter.emit({
+      jsonrpc: "2.0",
+      id: 7,
+      method: "session/request_permission",
+      params: { toolCall: { name: "mcp_buzz_send" }, options: [{ kind: "allow_once", optionId: "ok" }, { kind: "reject_once", optionId: "no" }] },
+    });
+    adapter.emit({
+      jsonrpc: "2.0",
+      id: 9,
+      method: "session/request_permission",
+      params: { toolCall: { name: "run_command", kind: "execute" }, options: [{ kind: "allow_once", optionId: "ok" }, { kind: "reject_once", optionId: "no" }] },
+    });
     adapter.emit({ jsonrpc: "2.0", id: 8, method: "fs/read_text_file", params: {} });
     await new Promise((resolve) => setTimeout(resolve, 10));
     expect(updates).toEqual([{ sessionUpdate: "x" }]);
     expect(adapter.sent.find((m) => m.id === 7).result).toEqual({ outcome: { outcome: "selected", optionId: "ok" } });
+    expect(adapter.sent.find((m) => m.id === 9).result).toEqual({ outcome: { outcome: "selected", optionId: "no" } });
     expect(adapter.sent.find((m) => m.id === 8).error.code).toBe(-32601);
+  });
+
+  it("serializes concurrent messages across a Unicode boundary and Buzz's write limit", async () => {
+    const adapter = fakeAdapter({ initialize: () => initialized });
+    const connection = await AcpConnection.start(fakeHost(adapter));
+    const chunks = [];
+    adapter.process.write = async (part) => {
+      await Promise.resolve();
+      chunks.push(Buffer.from(part));
+    };
+    const prefix = '{"jsonrpc":"2.0","method":"session/prompt","params":{"text":"';
+    const text = "x".repeat(65535 - prefix.length) + "🚀".repeat(270000);
+    connection.notify("session/prompt", { text });
+    connection.notify("session/cancel", {});
+    await connection.writes;
+    expect(chunks.every((chunk) => chunk.length <= 1024 * 1024)).toBe(true);
+    const messages = Buffer.concat(chunks).toString().trim().split("\n").map(JSON.parse);
+    expect(messages.map((message) => message.method)).toEqual(["session/prompt", "session/cancel"]);
+    expect(messages[0].params.text === text).toBe(true);
+    await connection.stop();
+  });
+
+  it("ends the process when a split, unterminated frame exceeds the limit", async () => {
+    const adapter = fakeAdapter({ initialize: () => initialized, "session/prompt": () => NO_REPLY });
+    const host = fakeHost(adapter);
+    const connection = await AcpConnection.start(host);
+    const request = connection.request("session/prompt", {});
+    const { onStdout } = host.spawned[0].options;
+    onStdout("x".repeat(8 * 1024 * 1024));
+    onStdout("x");
+    expect(adapter.process.killed).toBe(true);
+    await expect(request).rejects.toThrow(/exceeds/);
   });
 
   it("fails pending requests when the process exits, and says so", async () => {

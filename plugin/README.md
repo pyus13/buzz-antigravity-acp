@@ -21,7 +21,7 @@ Pro or Ultra plan. Or run `agy` in a terminal and sign in there.
 - **Instructions:** what the agent does.
 - **Workspace:** the folder Antigravity works in.
 - **Sessions:** one Antigravity session per thread, or per channel.
-- **Permissions:** *Bypass* runs every tool without asking. *Plan* only posts a plan.
+- **Permissions:** *Auto* (default) and *Accept edits* use **Permission requests** (*Allow Buzz tools only* by default, or *Allow everything*). *Bypass* runs every tool without asking. *Plan* only posts a plan.
 
 A Google Workspace plan doesn't count in Antigravity: with one, only Gemini 4
 Hydrogen shows. Sign in with Gemini Enterprise instead if your company has it.

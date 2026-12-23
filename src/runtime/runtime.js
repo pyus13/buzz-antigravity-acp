@@ -1,6 +1,6 @@
 // Every agent of this type that runs on this device, and what Buzz asks of
 // them: turns, session controls, session lists and models.
-import { MAX_LIVE_SESSIONS } from "../constants.js";
+import { MAX_LIVE_SESSIONS, PROTECTION_UNAVAILABLE } from "../constants.js";
 import { readConfig } from "../config.js";
 import { AgentRuntime } from "./agent.js";
 import { Catalog } from "./catalog.js";
@@ -40,15 +40,18 @@ export class Runtime {
   // --- turns
 
   async run(delivery) {
+    if (delivery.agent.protection) throw new Error(PROTECTION_UNAVAILABLE);
     const settings = readConfig(delivery.config);
     const conversation = await this.kit.conversation(delivery, settings.scope);
+    delivery.signal?.throwIfAborted();
     if (!conversation) return delivery.ignored?.();
     const agent = this.agent(delivery.agent.key);
     const target = await agent.conversation(conversation.key);
     await target.deliver(delivery, conversation, settings);
   }
 
-  runOnce(turn) {
+  async runOnce(turn) {
+    if (turn.delivery.agent.protection) return { ok: false, error: PROTECTION_UNAVAILABLE };
     return this.agent(turn.delivery.agent.key).runOnce(turn);
   }
 
@@ -193,11 +196,15 @@ export class Runtime {
         .running.filter((agent) => agent.type === this.typeKey)
         .map((agent) => agent.key),
     );
-    for (const [key, agent] of this.agents) {
-      if (running.has(key)) continue;
-      this.agents.delete(key);
-      agent.dispose();
-    }
+    for (const key of this.agents.keys()) if (!running.has(key)) void this.retire(key);
+  }
+
+  async retire(key) {
+    const agent = this.agents.get(key);
+    if (!agent) return;
+    this.agents.delete(key);
+    await agent.dispose();
+    this.notify();
   }
 
   dispose() {

@@ -228,6 +228,67 @@ describe("where Antigravity can't reach Buzz's tools", () => {
 });
 
 describe("mid-turn messages and Stop", () => {
+  it("finishes Buzz activity on a confirmed final post, then gives the next message its own turn", async () => {
+    const { runtime, agy, host, kit, script } = setup();
+    const respond = vi.fn().mockResolvedValue({ result: {} });
+    kit.tools.mockReturnValue(respond);
+    const { prompt, turns } = agy.hanging();
+    script.prompt = prompt;
+    const first = mention("review", { root: "t" });
+    await runtime.run(first.delivery);
+    await vi.waitFor(() => expect(turns).toHaveLength(1));
+    const post = (final) => host.servers[0].handler({
+      jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "send", arguments: { text: "Hi", final } },
+    });
+    const finished = vi.fn();
+    first.done().then(finished);
+    await post(false);
+    respond.mockResolvedValueOnce({ result: { isError: true } });
+    await post(true);
+    expect(finished).not.toHaveBeenCalled();
+    await post(true);
+    expect(finished).toHaveBeenCalledWith({ ok: true });
+    const next = mention("another review", { root: "t" });
+    await runtime.run(next.delivery);
+    expect(calls(agy, "session/prompt")).toHaveLength(1);
+    turns[0].finish();
+    await vi.waitFor(() => expect(turns).toHaveLength(2));
+    turns[1].finish();
+    expect(await next.done()).toEqual({ ok: true });
+  });
+
+  it("refuses protected mentions and timers before starting the CLI", async () => {
+    const { runtime, agy } = setup();
+    const { delivery } = mention("check");
+    delivery.agent.protection = {};
+    await expect(runtime.run(delivery)).rejects.toThrow(/protected/);
+    expect(await runtime.runOnce({ delivery })).toMatchObject({ ok: false, error: expect.stringMatching(/protected/) });
+    expect(agy.state.processes).toHaveLength(0);
+  });
+
+  it("retires even while the CLI is still initializing", async () => {
+    const { runtime, agy } = setup({ script: { initialize: () => new Promise(() => {}) } });
+    const message = mention("review");
+    await runtime.run(message.delivery);
+    await vi.waitFor(() => expect(calls(agy, "initialize")).toHaveLength(1));
+    await runtime.retire(message.delivery.agent.key);
+    expect(agy.state.processes[0].killed).toBe(true);
+    expect(await message.done()).toEqual({ ok: true, stopped: true });
+  });
+
+  it("retires a busy agent before allowing its runtime to be replaced", async () => {
+    const { runtime, agy, host, script } = setup();
+    const { prompt, turns } = agy.hanging();
+    script.prompt = prompt;
+    const message = mention("review");
+    await runtime.run(message.delivery);
+    await vi.waitFor(() => expect(turns).toHaveLength(1));
+    await runtime.retire(message.delivery.agent.key);
+    expect(agy.state.processes[0].killed).toBe(true);
+    expect(host.servers[0].open).toBe(false);
+    expect(await message.done()).toEqual({ ok: true, stopped: true });
+  });
+
   it("steers a message into the running turn, which ends with that prompt's answer", async () => {
     const { runtime, agy, script } = setup();
     const { prompt, turns } = agy.hanging();
@@ -318,6 +379,71 @@ describe("Plan", () => {
     expect(session.prompts[0]).toMatch(/<plan-mode>/);
     expect(session.prompts[1]).toBe(PLAN_NUDGE);
     expect(session.prompts).toHaveLength(2);
+  });
+});
+
+describe("Permission requests", () => {
+  const askPermissions = (script) => {
+    script.prompt = async (params, { emit }) => {
+      const options = [
+        { optionId: "allow", kind: "allow_once" },
+        { optionId: "deny", kind: "reject_once" },
+      ];
+      emit({
+        jsonrpc: "2.0",
+        id: 910,
+        method: "session/request_permission",
+        params: { sessionId: params.sessionId, toolCall: { toolCallId: "b", name: "mcp_buzz_send", kind: "other" }, options },
+      });
+      emit({
+        jsonrpc: "2.0",
+        id: 911,
+        method: "session/request_permission",
+        params: { sessionId: params.sessionId, toolCall: { toolCallId: "c", name: "run_command", kind: "execute" }, options },
+      });
+      await tick(10);
+      return { stopReason: "end_turn" };
+    };
+  };
+
+  it("in Auto, allows Buzz tools and declines other requests by default without triggering Plan nudge", async () => {
+    const script = {};
+    askPermissions(script);
+    const { runtime, agy } = setup({ script });
+    const message = mention("check", { root: "t", config: { mode: "auto" } });
+    await runtime.run(message.delivery);
+    expect(await settle(message)).toEqual({ ok: true });
+    expect(agy.state.calls.find((call) => call.id === 910)?.result.outcome).toEqual({ outcome: "selected", optionId: "allow" });
+    expect(agy.state.calls.find((call) => call.id === 911)?.result.outcome).toEqual({ outcome: "selected", optionId: "deny" });
+    expect(agy.state.sessions.get("s1").prompts).toHaveLength(1);
+  });
+
+  it.each([{ mode: "auto", approvals: "all" }, { mode: "bypassPermissions" }])(
+    "allows a non-Buzz tool once with explicit authorization in $mode",
+    async (config) => {
+      const { runtime, agy, script } = setup();
+      askPermissions(script);
+      const message = mention("check", { config });
+      await runtime.run(message.delivery);
+      expect(await settle(message)).toEqual({ ok: true });
+      expect(agy.state.calls.find((call) => call.id === 911)?.result.outcome).toEqual({ outcome: "selected", optionId: "allow" });
+    },
+  );
+
+  it("enforces Permission requests in standalone runOnce turns", async () => {
+    const script = {};
+    askPermissions(script);
+    const { runtime, agy } = setup({ script });
+    const message = mention("watch", { config: { mode: "auto" } });
+    const result = await runtime.runOnce({
+      delivery: message.delivery,
+      key: "w1",
+      signal: new AbortController().signal,
+      prompt: async () => "check status",
+    });
+    expect(result).toEqual({ ok: true });
+    expect(agy.state.calls.find((call) => call.id === 910)?.result.outcome).toEqual({ outcome: "selected", optionId: "allow" });
+    expect(agy.state.calls.find((call) => call.id === 911)?.result.outcome).toEqual({ outcome: "selected", optionId: "deny" });
   });
 });
 

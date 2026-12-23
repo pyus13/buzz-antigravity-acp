@@ -6,15 +6,20 @@ import { errorText, lastLines, permissionAnswer } from "./protocol.js";
 
 /* global __VERSION__ */
 const CLIENT_INFO = { name: "buzz-antigravity-acp", version: typeof __VERSION__ === "string" ? __VERSION__ : "dev" };
+const MAX_FRAME_BYTES = 8 * 1024 * 1024;
+const WRITE_CHARS = 64 * 1024;
 
 export class AcpConnection {
   /** Starts Antigravity CLI in `cwd` and completes the ACP handshake. With an
    * `agent`, the process carries a Buzz credential that acts as that agent,
    * so `buzz` commands Antigravity runs reach the community as it. */
-  static async start(host, { cwd, agent, permissionMode, onStderr, onDeclined } = {}) {
+  static async start(host, { cwd, agent, signal, permissionMode, onStderr, onDeclined } = {}) {
     const connection = new AcpConnection(permissionMode, onStderr, onDeclined);
+    const cancel = () => void connection.stop();
     try {
       await connection.spawn(host, cwd, agent);
+      signal?.throwIfAborted();
+      signal?.addEventListener("abort", cancel, { once: true });
       if (agent && typeof connection.process.actAs === "function")
         await connection.process.actAs({ pubkey: agent.pubkey, relay: agent.relay }).catch((error) => {
           // Only `buzz` commands inside Antigravity's tools lose their identity.
@@ -33,13 +38,14 @@ export class AcpConnection {
       return connection;
     } catch (error) {
       // A process that never finished starting is not left running.
-      void connection.stop();
+      await connection.stop();
       throw error;
+    } finally {
+      signal?.removeEventListener("abort", cancel);
     }
   }
 
-  /** `permissionMode(sessionId)`: the mode a session runs in, which decides
-   * how its permission prompts are answered. */
+  /** `permissionMode(sessionId)` supplies the session's mode and approval policy. */
   constructor(permissionMode = () => undefined, onStderr = undefined, onDeclined = undefined) {
     this.permissionMode = permissionMode;
     this.onStderr = onStderr;
@@ -53,6 +59,7 @@ export class AcpConnection {
     this.stopped = false;
     this.stderr = "";
     this.nextId = 0;
+    this.writes = Promise.resolve();
     this.pending = new Map();
     this.sessionListeners = new Map();
     this.closeListeners = new Set();
@@ -60,17 +67,30 @@ export class AcpConnection {
 
   async spawn(host, cwd, agent) {
     let buffer = "";
+    let bytes = 0;
+    const encoder = new TextEncoder();
     try {
       this.process = await host.spawn(PROCESS, {
         cwd,
         env: { ...ADAPTER_ENV },
         ...(agent ? { agentCredential: true } : {}),
         onStdout: (data) => {
-          buffer += data;
-          for (let end = buffer.indexOf("\n"); end >= 0; end = buffer.indexOf("\n")) {
-            const line = buffer.slice(0, end).trim();
-            buffer = buffer.slice(end + 1);
+          for (let start = 0; start < data.length && !this.closed;) {
+            const end = data.indexOf("\n", start);
+            const part = end < 0 ? data.slice(start) : data.slice(start, end);
+            bytes += encoder.encode(part).length;
+            if (bytes > MAX_FRAME_BYTES) {
+              buffer = "";
+              this.fail("Antigravity output exceeds the 8 MiB limit for a single message.");
+              return;
+            }
+            buffer += part;
+            if (end < 0) return;
+            const line = buffer.trim();
+            buffer = "";
+            bytes = 0;
             if (line) this.receive(line);
+            start = end + 1;
           }
         },
         onStderr: (data) => {
@@ -167,9 +187,22 @@ export class AcpConnection {
   }
 
   write(message) {
-    this.process.write(`${JSON.stringify(message)}\n`).catch((error) => {
-      this.close(`Could not write to ${TITLE}: ${errorText(error)}`);
-    });
+    // Buzz limits each write to 1 MiB. Keep a whole JSON line together in
+    // the queue and never split a UTF-16 pair between host calls.
+    const line = JSON.stringify(message) + "\n";
+    this.writes = this.writes.then(async () => {
+      for (let start = 0; start < line.length && !this.closed;) {
+        let end = Math.min(start + WRITE_CHARS, line.length);
+        if (end < line.length && /[\uD800-\uDBFF]/.test(line[end - 1])) end--;
+        await this.process.write(line.slice(start, end));
+        start = end;
+      }
+    }).catch((error) => this.fail(`Could not write to ${TITLE}: ${errorText(error)}`));
+  }
+
+  fail(reason) {
+    this.close(reason);
+    void this.process?.kill().catch(() => {});
   }
 
   receive(line) {
@@ -201,8 +234,9 @@ export class AcpConnection {
   answer(method, params) {
     if (method === "session/request_permission") {
       const result = permissionAnswer(params, this.permissionMode(params.sessionId));
-      const chosen = (params.options ?? []).find((option) => option?.optionId === result.outcome.optionId);
-      if (String(chosen?.kind ?? "").startsWith("reject")) this.onDeclined?.(params.sessionId);
+      const chosen = Array.isArray(params.options) && params.options.find((option) => option?.optionId === result.outcome.optionId);
+      if (result.outcome.outcome === "cancelled" || String(chosen?.kind ?? "").startsWith("reject"))
+        this.onDeclined?.(params.sessionId);
       return { result };
     }
     // Extensions need no answer beyond receipt.
@@ -221,9 +255,13 @@ export class AcpConnection {
   }
 
   /** Ends the connection and stops the process and its children. */
-  stop() {
-    this.stopped = true;
-    this.close(`${TITLE} was stopped`);
-    return this.process?.kill().catch(() => {}) ?? Promise.resolve();
+  async stop() {
+    if (!this.stopped) {
+      this.stopped = true;
+      this.close(`${TITLE} was stopped`);
+      await this.process?.kill().catch(() => {});
+    }
+    // Buzz acknowledges a kill before the process and its children exit.
+    await this.process?.exited.catch(() => {});
   }
 }

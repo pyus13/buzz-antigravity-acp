@@ -2,6 +2,7 @@
 
 export const TYPE_ID = "antigravity-acp";
 export const TITLE = "Antigravity (ACP)";
+export const PROTECTION_UNAVAILABLE = "Antigravity CLI cannot run a protected agent in Buzz.";
 /** The plugin id, used when the host does not say which plugin owns a call. */
 export const PLUGIN_ID = "local.antigravity-acp";
 /** The `host.processes` entry in manifest.json: Google's Antigravity CLI
@@ -31,13 +32,22 @@ export const FREE_TIER = "free-tier";
 /** Permission modes, with Buzz's ids (as Buzz's Claude has them, so a
  * setting carries between the two), how Buzz describes each, and the
  * Antigravity mode it runs in. Buzz has no one to ask in the middle of a
- * turn, so a tool Antigravity asks about is allowed once, except in Plan. */
+ * turn, so Bypass allows every tool once, Plan declines changes, and
+ * Auto / Accept edits follow the agent's `approvals` setting. */
 export const MODES = Object.freeze([
   ["bypassPermissions", "Bypass permissions", "Antigravity runs every tool without asking.", "accept-edits"],
-  ["auto", "Auto", "Antigravity decides which actions need care; Buzz allows what it asks.", "auto"],
-  ["acceptEdits", "Accept edits", "Edits files without asking; Buzz allows other tools.", "accept-edits"],
+  ["auto", "Auto", "Antigravity decides what needs approval; Permission requests answers it.", "auto"],
+  ["acceptEdits", "Accept edits", "Edits files without asking; Permission requests answers other tools.", "accept-edits"],
   ["plan", "Plan", "Antigravity plans and posts the plan; it changes nothing.", "plan"],
 ]);
+/** How Buzz answers permission requests Antigravity asks about in Auto or
+ * Accept edits. Nobody is watching to approve, so Buzz tools only is default. */
+export const APPROVALS = Object.freeze([
+  ["buzz", "Allow Buzz tools only", "Allows Buzz tools and declines other actions Antigravity asks about."],
+  ["all", "Allow everything", "Allows every action Antigravity asks about, once."],
+]);
+/** Modes where Antigravity asks Buzz to approve tools and `approvals` decides. */
+export const asksForApproval = (mode) => mode === "auto" || mode === "acceptEdits";
 /** The Antigravity mode for a Buzz permission mode. */
 export const agentMode = (mode) => MODES.find(([id]) => id === mode)?.[3] ?? "accept-edits";
 /** The mode a permission mode runs in where Antigravity doesn't offer its

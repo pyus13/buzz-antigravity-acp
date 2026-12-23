@@ -28,7 +28,11 @@ export class AgentRuntime {
     this.standalone = new Map();
     /** Watch and timer turns still opening their session. */
     this.starting = 0;
-    this.disposed = false;
+    this.lifetime = new AbortController();
+  }
+
+  get disposed() {
+    return this.lifetime.signal.aborted;
   }
 
   /** The conversation for `key`, with the session it saved, if any. */
@@ -68,9 +72,11 @@ export class AgentRuntime {
     if (this.connection && !this.connection.closed) return this.connection;
     this.connecting ??= (async () => {
       const cwd = await this.workspace(settings);
+      if (this.disposed) throw new Error(REMOVED);
       const connection = await AcpConnection.start(this.host, {
         cwd,
         agent: agentHandle,
+        signal: this.lifetime.signal,
         permissionMode: (sessionId) => this.modeOf(sessionId),
         onDeclined: (sessionId) => {
           for (const conversation of this.conversations.values())
@@ -78,7 +84,7 @@ export class AgentRuntime {
         },
       });
       if (this.disposed) {
-        void connection.stop();
+        await connection.stop();
         throw new Error(REMOVED);
       }
       connection.onClose((reason, stopped) => {
@@ -120,11 +126,12 @@ export class AgentRuntime {
     }
   }
 
-  /** The permission mode of the session `sessionId` runs in, if known. */
+  /** The permission policy of the session `sessionId` runs in, if known. */
   modeOf(sessionId) {
     if (this.standalone.has(sessionId)) return this.standalone.get(sessionId);
     for (const conversation of this.conversations.values())
-      if (conversation.record?.sessionId === sessionId) return conversation.mode;
+      if (conversation.record?.sessionId === sessionId)
+        return conversation.mode ? { mode: conversation.mode, approvals: conversation.approvals } : undefined;
     return undefined;
   }
 
@@ -249,7 +256,7 @@ export class AgentRuntime {
       const system = await this.kit.systemPrompt(delivery, { scope: settings.scope, cwd, instructions: settings.instructions });
       const created = await connection.request("session/new", sessionParams(cwd, mcp, system), START_TIMEOUT_MS);
       sessionId = created.sessionId;
-      this.standalone.set(sessionId, settings.mode);
+      this.standalone.set(sessionId, { mode: settings.mode, approvals: settings.approvals });
       this.starting -= 1;
       let last = "";
       unsubscribe = connection.onSession(sessionId, (update) => {
@@ -299,17 +306,18 @@ export class AgentRuntime {
       if (!this.standalone.delete(sessionId)) this.starting -= 1;
       unsubscribe?.();
       if (sessionId && connection && !connection.closed && connection.sessionCapabilities.close)
-        void connection.request("session/close", { sessionId }, CLOSE_TIMEOUT_MS).catch(() => {});
-      void mcp?.close().catch(() => {});
+        await connection.request("session/close", { sessionId }, CLOSE_TIMEOUT_MS).catch(() => {});
+      await mcp?.close().catch(() => {});
       this.idle();
     }
   }
 
   /** The agent was removed here, or the plugin is unloading. */
-  dispose() {
-    this.disposed = true;
-    for (const conversation of this.conversations.values()) conversation.dispose();
-    void this.connection?.stop();
+  async dispose() {
+    this.lifetime.abort();
+    const connection = this.connection;
+    const closing = [...this.conversations.values()].map((conversation) => conversation.dispose());
     this.connection = undefined;
+    await Promise.all([...closing, connection?.stop(), this.connecting?.catch(() => {})]);
   }
 }

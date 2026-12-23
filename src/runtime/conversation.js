@@ -3,7 +3,7 @@
 // arrives mid-turn is steered into it, and an idle session closes until it
 // is needed.
 import { choicesOf, errorText, observationsOf, optionOf, steerPrompt, stepOf, tierOf } from "../acp/protocol.js";
-import { agentMode, CLOSE_TIMEOUT_MS, FALLBACK_MODE, FREE_TIER, IDLE_MS, MODES, START_TIMEOUT_MS, TITLE } from "../constants.js";
+import { agentMode, APPROVALS, asksForApproval, CLOSE_TIMEOUT_MS, FALLBACK_MODE, FREE_TIER, IDLE_MS, MODES, START_TIMEOUT_MS, TITLE } from "../constants.js";
 import { sameShape, sessionShape } from "../config.js";
 
 export const STOPPED = Object.freeze({ ok: true, stopped: true });
@@ -133,8 +133,9 @@ const sessionLost = (error, connection) =>
 const sessionGone = (error) => error?.code === -32002 || /not found|unknown session|no such session|does not exist/i.test(errorText(error));
 
 class Turn {
-  constructor(delivery, { compacting = false } = {}) {
-    this.receipts = delivery ? [delivery] : [];
+  constructor(item, { compacting = false } = {}) {
+    this.item = item;
+    this.receipts = item ? [item.delivery] : [];
     this.compacting = compacting;
     /** Whether the session reported anything, so the turn began. */
     this.updated = false;
@@ -179,8 +180,9 @@ export class Conversation {
     this.pumping = false;
     this.steering = Promise.resolve();
     this.idleTimer = undefined;
-    /** The permission mode the session runs in, for its permission prompts. */
+    /** The permission policy the session runs in, for its permission prompts. */
     this.mode = undefined;
+    this.approvals = undefined;
     this.used = record?.at ?? 0;
   }
 
@@ -208,6 +210,7 @@ export class Conversation {
     this.wholeNow = conversation.key === conversation.channel;
     if (typeof conversation.where === "string") this.where = conversation.where;
     if (await this.trySteer(delivery, conversation)) return;
+    if (this.agent.disposed) return delivery.ignored?.();
     const item = { delivery, conversation, settings, stopped: false };
     item.done = new Promise((resolve) => {
       item.resolve = resolve;
@@ -232,7 +235,7 @@ export class Conversation {
   async steer(delivery, conversation) {
     const turn = this.turn;
     // A message that picks another model or level runs as its own turn.
-    if (!turn?.request || turn.compacting || !this.live || !this.connection.canSteer || delivery.model || delivery.effort)
+    if (!turn?.request || turn.compacting || turn.item.answered || !this.live || !this.connection.canSteer || delivery.model || delivery.effort)
       return false;
     let prompt;
     try {
@@ -241,7 +244,7 @@ export class Conversation {
       console.warn("antigravity-acp: could not build a steered prompt", error);
       return false;
     }
-    if (this.turn !== turn || !this.live) {
+    if (this.turn !== turn || turn.item.answered || !this.live) {
       prompt.restore();
       return false;
     }
@@ -264,7 +267,7 @@ export class Conversation {
     turn.receipts.push(delivery);
     turn.step = "";
     delivery.acknowledged?.({ steering: true });
-    delivery.workingUntil(turn.done);
+    delivery.workingUntil(turn.item.done);
     delivery.interruptible?.(async () => this.stop());
     return true;
   }
@@ -291,7 +294,7 @@ export class Conversation {
         );
         this.starting = undefined;
         item.resolve(result);
-        if (!result.ok && result.error) await this.agent.report(item, result.error);
+        if (!item.answered && !result.ok && result.error) await this.agent.report(item, result.error);
       }
     } finally {
       this.pumping = false;
@@ -331,6 +334,7 @@ export class Conversation {
       this.tier,
     );
     this.mode = settings.mode;
+    this.approvals = settings.approvals;
     if (item.stopped) return STOPPED;
     const before = { cursor: this.record.cursor, system: this.record.system };
     const prompt = await this.agent.kit.turnPrompt(delivery, conversation, this.cursorOption());
@@ -349,7 +353,7 @@ export class Conversation {
       delivery.ignored?.();
       return { ok: true };
     }
-    const turn = new Turn(delivery);
+    const turn = new Turn(item);
     const { connection } = this;
     const fresh = this.fresh;
     this.fresh = false;
@@ -440,7 +444,8 @@ export class Conversation {
       return choicesOf(option?.options).find((choice) => choice.value === option?.currentValue)?.name;
     };
     const mode = MODES.find(([id]) => id === this.mode)?.[1];
-    return [named("model"), named("thought_level") && `${named("thought_level")} thinking`, mode].filter(Boolean);
+    const approvals = asksForApproval(this.mode) ? APPROVALS.find(([id]) => id === this.approvals)?.[1] : undefined;
+    return [named("model"), named("thought_level") && `${named("thought_level")} thinking`, mode, approvals].filter(Boolean);
   }
 
   // --- the Antigravity session
@@ -544,14 +549,22 @@ export class Conversation {
       );
     const answer = Promise.resolve(this.handler(message));
     const call = message?.method === "tools/call" ? message.params : undefined;
-    const record = this.turn?.record;
-    if (!record || !MESSAGE_TOOLS.has(call?.name)) return answer;
+    const turn = this.turn;
+    if (!turn?.item || !MESSAGE_TOOLS.has(call?.name)) return answer;
+    const delivery = turn.latest;
     return answer.then((reply) => {
       const result = reply?.result;
-      if (!reply?.error && !result?.isError) {
-        if (this.turn) this.turn.posted = true;
+      if (result && !reply.error && !result.isError) {
+        turn.updated = true;
+        turn.posted = true;
         const said = (Array.isArray(result?.content) ? result.content : []).map((part) => part?.text ?? "").join("\n");
-        record.posted(call.arguments?.text, EVENT_ID.exec(said)?.[0]);
+        turn.record?.posted(call.arguments?.text, EVENT_ID.exec(said)?.[0]);
+        // A final post ends Buzz activity. The CLI still owns the session
+        // until it returns usage, so queue any follow-up behind it.
+        if (call.arguments?.final === true && this.turn === turn && turn.latest === delivery) {
+          turn.item.answered = true;
+          turn.item.resolve({ ok: true });
+        }
       }
       return reply;
     });
@@ -599,9 +612,9 @@ export class Conversation {
     this.unsubscribe = undefined;
     const mcp = this.mcp;
     this.mcp = undefined;
-    void mcp?.close().catch(() => {});
     this.agent.closed(this);
     if (!keep && !this.busy) this.agent.idle();
+    return mcp?.close().catch(() => {});
   }
 
   /** Closes the session and its MCP server, keeping the record so the next
@@ -718,6 +731,7 @@ export class Conversation {
     clearTimeout(this.idleTimer);
     for (const item of this.queue.splice(0)) item.resolve(STOPPED);
     if (this.starting) this.starting.stopped = true;
-    this.lose();
+    this.handler = undefined;
+    return this.lose();
   }
 }

@@ -37,18 +37,39 @@ describe("permissionAnswer", () => {
     { optionId: "deny", name: "Deny", kind: "reject_once" },
   ];
   const selected = (optionId) => ({ outcome: { outcome: "selected", optionId } });
-  const ask = (toolCall, mode) => permissionAnswer({ options, toolCall }, mode);
+  const ask = (toolCall, policy) => permissionAnswer({ options, toolCall }, policy);
 
-  it("allows once, so no lasting rule is written to the person's settings", () => {
-    expect(ask({ name: "run_command", kind: "execute" }, "bypassPermissions")).toEqual(selected("allow"));
-    expect(permissionAnswer({ options: [{ optionId: "always", kind: "allow_always" }] }, "auto")).toEqual({ outcome: { outcome: "cancelled" } });
+  it("allows once in Bypass or when approvals is all, never writing a lasting rule", () => {
+    expect(ask({ name: "run_command", kind: "execute" }, { mode: "bypassPermissions" })).toEqual(selected("allow"));
+    expect(ask({ name: "run_command", kind: "execute" }, { mode: "auto", approvals: "all" })).toEqual(selected("allow"));
+    expect(
+      permissionAnswer({ options: [{ optionId: "always", kind: "allow_always" }] }, { mode: "auto", approvals: "all" }),
+    ).toEqual({ outcome: { outcome: "cancelled" } });
+  });
+
+  it("in Auto or Accept edits, allows Buzz tools and declines other requests by default", () => {
+    expect(ask({ name: "mcp_buzz_send", kind: "other" }, { mode: "auto", approvals: "buzz" })).toEqual(selected("allow"));
+    expect(ask({ name: "run_command", kind: "execute" }, { mode: "auto", approvals: "buzz" })).toEqual(selected("deny"));
+    expect(ask({ name: "run_command", kind: "execute" }, { mode: "acceptEdits", approvals: "buzz" })).toEqual(selected("deny"));
+    expect(ask({ name: "run_command", kind: "execute" }, undefined)).toEqual(selected("deny"));
+    expect(
+      permissionAnswer({ options: [{ optionId: "always_no", kind: "reject_always" }], toolCall: { name: "run_command" } }, { mode: "auto" }),
+    ).toEqual({ outcome: { outcome: "cancelled" } });
+  });
+
+  it("identifies the CLI's generic MCP calls by server, even in Plan mode", () => {
+    const call = { name: "call_mcp_tool", kind: "execute", rawInput: { ServerName: "buzz", ToolName: "send" } };
+    expect(buzzToolOf(call)).toBe("send");
+    expect(ask(call, { mode: "plan" })).toEqual(selected("allow"));
+    expect(ask(call, { mode: "auto" })).toEqual(selected("allow"));
+    expect(ask({ ...call, rawInput: { ServerName: "other", ToolName: "send" } }, { mode: "auto" })).toEqual(selected("deny"));
   });
 
   it("in Plan, declines what would change something, but not reading or Buzz's tools", () => {
-    expect(ask({ name: "run_command", kind: "execute" }, "plan")).toEqual(selected("deny"));
-    expect(ask({ name: "write_to_file", kind: "edit" }, "plan")).toEqual(selected("deny"));
-    expect(ask({ name: "view_file", kind: "read" }, "plan")).toEqual(selected("allow"));
-    expect(ask({ name: "mcp_buzz_send", kind: "other" }, "plan")).toEqual(selected("allow"));
+    expect(ask({ name: "run_command", kind: "execute" }, { mode: "plan", approvals: "all" })).toEqual(selected("deny"));
+    expect(ask({ name: "write_to_file", kind: "edit" }, { mode: "plan" })).toEqual(selected("deny"));
+    expect(ask({ name: "view_file", kind: "read" }, { mode: "plan" })).toEqual(selected("allow"));
+    expect(ask({ name: "mcp_buzz_send", kind: "other" }, { mode: "plan" })).toEqual(selected("allow"));
   });
 });
 

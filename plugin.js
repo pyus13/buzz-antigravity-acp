@@ -1,8 +1,9 @@
-// Antigravity (ACP) for Buzz 2.1.5. Built from src/ by scripts/build.mjs; edit the sources, not this file.
+// Antigravity (ACP) for Buzz 2.2.0. Built from src/ by scripts/build.mjs; edit the sources, not this file.
 
 // src/constants.js
 var TYPE_ID = "antigravity-acp";
 var TITLE = "Antigravity (ACP)";
+var PROTECTION_UNAVAILABLE = "Antigravity CLI cannot run a protected agent in Buzz.";
 var PLUGIN_ID = "local.antigravity-acp";
 var PROCESS = "agy";
 var INSTALL_COMMAND = "curl -fsSL https://antigravity.google/cli/install.sh | bash";
@@ -16,10 +17,15 @@ var enterpriseTier = (tier) => typeof tier?.id === "string" && tier.id.startsWit
 var FREE_TIER = "free-tier";
 var MODES = Object.freeze([
   ["bypassPermissions", "Bypass permissions", "Antigravity runs every tool without asking.", "accept-edits"],
-  ["auto", "Auto", "Antigravity decides which actions need care; Buzz allows what it asks.", "auto"],
-  ["acceptEdits", "Accept edits", "Edits files without asking; Buzz allows other tools.", "accept-edits"],
+  ["auto", "Auto", "Antigravity decides what needs approval; Permission requests answers it.", "auto"],
+  ["acceptEdits", "Accept edits", "Edits files without asking; Permission requests answers other tools.", "accept-edits"],
   ["plan", "Plan", "Antigravity plans and posts the plan; it changes nothing.", "plan"]
 ]);
+var APPROVALS = Object.freeze([
+  ["buzz", "Allow Buzz tools only", "Allows Buzz tools and declines other actions Antigravity asks about."],
+  ["all", "Allow everything", "Allows every action Antigravity asks about, once."]
+]);
+var asksForApproval = (mode) => mode === "auto" || mode === "acceptEdits";
 var agentMode = (mode) => MODES.find(([id]) => id === mode)?.[3] ?? "accept-edits";
 var FALLBACK_MODE = "accept-edits";
 var SCOPES = Object.freeze([
@@ -51,12 +57,14 @@ var USAGE_OBSERVATIONS = 1e3;
 var DEFAULTS = Object.freeze({
   model: "",
   effort: "",
-  mode: "bypassPermissions",
+  mode: "auto",
+  approvals: "buzz",
   instructions: "",
   workspace: "~/.buzz",
   scope: "thread"
 });
 var MODE_IDS = MODES.map(([id]) => id);
+var APPROVAL_IDS = APPROVALS.map(([id]) => id);
 function readConfig(value) {
   const raw = value && typeof value === "object" ? value : {};
   const text = (key) => typeof raw[key] === "string" ? raw[key] : DEFAULTS[key];
@@ -64,6 +72,7 @@ function readConfig(value) {
     model: text("model").trim(),
     effort: text("effort").trim(),
     mode: MODE_IDS.includes(raw.mode) ? raw.mode : DEFAULTS.mode,
+    approvals: APPROVAL_IDS.includes(raw.approvals) ? raw.approvals : DEFAULTS.approvals,
     instructions: text("instructions"),
     workspace: text("workspace").trim() || DEFAULTS.workspace,
     scope: raw.scope === "channel" ? "channel" : "thread"
@@ -73,7 +82,8 @@ var SYNCED_SCHEMA = Object.freeze({
   model: "string",
   effort: "string",
   scope: ["thread", "channel"],
-  mode: MODE_IDS
+  mode: MODE_IDS,
+  approvals: APPROVAL_IDS
 });
 function withSyncedSettings(config, settings) {
   const synced = Object.fromEntries(
@@ -105,12 +115,16 @@ var adopt = (carried, config) => ({
   workspace: carried.workspace ?? config.workspace
 });
 function describeMigration(saved) {
-  const { model, effort, scope, mode } = readConfig(saved);
+  const { model, effort, scope, mode, approvals } = readConfig(saved);
   return [
     { id: "model", label: "Model", isOverride: Boolean(model) },
     { id: "thinking", label: "Thinking", isOverride: Boolean(effort) },
     { id: "sessions", label: "Sessions", isOverride: scope !== DEFAULTS.scope, unchangedKey: scope },
-    { id: "permissions", label: "Permissions", isOverride: mode !== DEFAULTS.mode }
+    {
+      id: "permissions",
+      label: "Permissions",
+      isOverride: mode !== DEFAULTS.mode || asksForApproval(mode) && approvals !== DEFAULTS.approvals
+    }
   ];
 }
 
@@ -171,6 +185,10 @@ ${STEER_NOTE}`;
 var toolNameOf = (call) => typeof call?.name === "string" && call.name ? call.name : void 0;
 function buzzToolOf(call) {
   const name = toolNameOf(call) ?? "";
+  if (name === "call_mcp_tool") {
+    const input = call.rawInput ?? call.args;
+    return input?.ServerName === "buzz" && typeof input.ToolName === "string" ? input.ToolName : void 0;
+  }
   const named = /^(?:mcp[_:]+)?buzz(?:__|_|\/|:|\.)(\w+)$/.exec(name)?.[1];
   if (named) return named;
   const mcp = call?._meta?.antigravity?.mcp ?? call?.rawInput?.__mcp;
@@ -200,15 +218,13 @@ function stepOf(update) {
       return void 0;
   }
 }
-function permissionAnswer(params, mode) {
-  const options = (Array.isArray(params?.options) ? params.options : []).filter(
-    (option) => typeof option?.optionId === "string"
-  );
-  const select = (option) => option ? { outcome: { outcome: "selected", optionId: option.optionId } } : { outcome: { outcome: "cancelled" } };
+function permissionAnswer(params, { mode, approvals } = {}) {
   const call = params?.toolCall;
-  if (mode === "plan" && !buzzToolOf(call) && CHANGES.has(call?.kind))
-    return select(options.find((option) => String(option.kind).startsWith("reject")));
-  return select(options.find((option) => option.kind === "allow_once"));
+  const allow = buzzToolOf(call) || (mode === "plan" ? !CHANGES.has(call?.kind) : mode === "bypassPermissions" || approvals === "all");
+  const kind = allow ? "allow_once" : "reject_once";
+  const options = Array.isArray(params?.options) ? params.options : [];
+  const choice = options.find((option) => option?.kind === kind && typeof option.optionId === "string");
+  return choice ? { outcome: { outcome: "selected", optionId: choice.optionId } } : { outcome: { outcome: "cancelled" } };
 }
 var choicesOf = (options = []) => (Array.isArray(options) ? options : []).flatMap(
   (option) => Array.isArray(option?.options) ? choicesOf(option.options) : typeof option?.value === "string" ? [{ value: option.value, name: option.name || option.value, description: option.description }] : []
@@ -282,15 +298,20 @@ function promptSections(text) {
 }
 
 // src/acp/connection.js
-var CLIENT_INFO = { name: "buzz-antigravity-acp", version: true ? "2.1.5" : "dev" };
+var CLIENT_INFO = { name: "buzz-antigravity-acp", version: true ? "2.2.0" : "dev" };
+var MAX_FRAME_BYTES = 8 * 1024 * 1024;
+var WRITE_CHARS = 64 * 1024;
 var AcpConnection = class _AcpConnection {
   /** Starts Antigravity CLI in `cwd` and completes the ACP handshake. With an
    * `agent`, the process carries a Buzz credential that acts as that agent,
    * so `buzz` commands Antigravity runs reach the community as it. */
-  static async start(host, { cwd, agent, permissionMode, onStderr, onDeclined } = {}) {
+  static async start(host, { cwd, agent, signal, permissionMode, onStderr, onDeclined } = {}) {
     const connection = new _AcpConnection(permissionMode, onStderr, onDeclined);
+    const cancel = () => void connection.stop();
     try {
       await connection.spawn(host, cwd, agent);
+      signal?.throwIfAborted();
+      signal?.addEventListener("abort", cancel, { once: true });
       if (agent && typeof connection.process.actAs === "function")
         await connection.process.actAs({ pubkey: agent.pubkey, relay: agent.relay }).catch((error) => {
           console.warn("antigravity-acp: could not bind the agent's credential", error);
@@ -307,12 +328,13 @@ var AcpConnection = class _AcpConnection {
       );
       return connection;
     } catch (error) {
-      void connection.stop();
+      await connection.stop();
       throw error;
+    } finally {
+      signal?.removeEventListener("abort", cancel);
     }
   }
-  /** `permissionMode(sessionId)`: the mode a session runs in, which decides
-   * how its permission prompts are answered. */
+  /** `permissionMode(sessionId)` supplies the session's mode and approval policy. */
   constructor(permissionMode = () => void 0, onStderr = void 0, onDeclined = void 0) {
     this.permissionMode = permissionMode;
     this.onStderr = onStderr;
@@ -323,23 +345,37 @@ var AcpConnection = class _AcpConnection {
     this.stopped = false;
     this.stderr = "";
     this.nextId = 0;
+    this.writes = Promise.resolve();
     this.pending = /* @__PURE__ */ new Map();
     this.sessionListeners = /* @__PURE__ */ new Map();
     this.closeListeners = /* @__PURE__ */ new Set();
   }
   async spawn(host, cwd, agent) {
     let buffer = "";
+    let bytes = 0;
+    const encoder = new TextEncoder();
     try {
       this.process = await host.spawn(PROCESS, {
         cwd,
         env: { ...ADAPTER_ENV },
         ...agent ? { agentCredential: true } : {},
         onStdout: (data) => {
-          buffer += data;
-          for (let end = buffer.indexOf("\n"); end >= 0; end = buffer.indexOf("\n")) {
-            const line = buffer.slice(0, end).trim();
-            buffer = buffer.slice(end + 1);
+          for (let start = 0; start < data.length && !this.closed; ) {
+            const end = data.indexOf("\n", start);
+            const part = end < 0 ? data.slice(start) : data.slice(start, end);
+            bytes += encoder.encode(part).length;
+            if (bytes > MAX_FRAME_BYTES) {
+              buffer = "";
+              this.fail("Antigravity output exceeds the 8 MiB limit for a single message.");
+              return;
+            }
+            buffer += part;
+            if (end < 0) return;
+            const line = buffer.trim();
+            buffer = "";
+            bytes = 0;
             if (line) this.receive(line);
+            start = end + 1;
           }
         },
         onStderr: (data) => {
@@ -422,9 +458,19 @@ ${lastLines(this.stderr)}` : "";
     if (!this.closed) this.write({ jsonrpc: "2.0", method, params });
   }
   write(message) {
-    this.process.write(`${JSON.stringify(message)}
-`).catch((error) => {
-      this.close(`Could not write to ${TITLE}: ${errorText(error)}`);
+    const line = JSON.stringify(message) + "\n";
+    this.writes = this.writes.then(async () => {
+      for (let start = 0; start < line.length && !this.closed; ) {
+        let end = Math.min(start + WRITE_CHARS, line.length);
+        if (end < line.length && /[\uD800-\uDBFF]/.test(line[end - 1])) end--;
+        await this.process.write(line.slice(start, end));
+        start = end;
+      }
+    }).catch((error) => this.fail(`Could not write to ${TITLE}: ${errorText(error)}`));
+  }
+  fail(reason) {
+    this.close(reason);
+    void this.process?.kill().catch(() => {
     });
   }
   receive(line) {
@@ -455,8 +501,9 @@ ${lastLines(this.stderr)}` : "";
   answer(method, params) {
     if (method === "session/request_permission") {
       const result = permissionAnswer(params, this.permissionMode(params.sessionId));
-      const chosen = (params.options ?? []).find((option) => option?.optionId === result.outcome.optionId);
-      if (String(chosen?.kind ?? "").startsWith("reject")) this.onDeclined?.(params.sessionId);
+      const chosen = Array.isArray(params.options) && params.options.find((option) => option?.optionId === result.outcome.optionId);
+      if (result.outcome.outcome === "cancelled" || String(chosen?.kind ?? "").startsWith("reject"))
+        this.onDeclined?.(params.sessionId);
       return { result };
     }
     if (method.startsWith("_")) return { result: {} };
@@ -472,11 +519,15 @@ ${lastLines(this.stderr)}` : "";
     this.closeListeners.clear();
   }
   /** Ends the connection and stops the process and its children. */
-  stop() {
-    this.stopped = true;
-    this.close(`${TITLE} was stopped`);
-    return this.process?.kill().catch(() => {
-    }) ?? Promise.resolve();
+  async stop() {
+    if (!this.stopped) {
+      this.stopped = true;
+      this.close(`${TITLE} was stopped`);
+      await this.process?.kill().catch(() => {
+      });
+    }
+    await this.process?.exited.catch(() => {
+    });
   }
 };
 
@@ -568,8 +619,9 @@ var transcriptOutcome = (result) => result.stopped ? "stopped" : result.ok ? "en
 var sessionLost = (error, connection) => Boolean(connection?.closed) || /session has ended|exited unexpectedly|not found|unknown session|no such session/i.test(errorText(error));
 var sessionGone = (error) => error?.code === -32002 || /not found|unknown session|no such session|does not exist/i.test(errorText(error));
 var Turn = class {
-  constructor(delivery, { compacting = false } = {}) {
-    this.receipts = delivery ? [delivery] : [];
+  constructor(item, { compacting = false } = {}) {
+    this.item = item;
+    this.receipts = item ? [item.delivery] : [];
     this.compacting = compacting;
     this.updated = false;
     this.named = false;
@@ -605,6 +657,7 @@ var Conversation = class {
     this.steering = Promise.resolve();
     this.idleTimer = void 0;
     this.mode = void 0;
+    this.approvals = void 0;
     this.used = record?.at ?? 0;
   }
   get busy() {
@@ -627,6 +680,7 @@ var Conversation = class {
     this.wholeNow = conversation.key === conversation.channel;
     if (typeof conversation.where === "string") this.where = conversation.where;
     if (await this.trySteer(delivery, conversation)) return;
+    if (this.agent.disposed) return delivery.ignored?.();
     const item = { delivery, conversation, settings, stopped: false };
     item.done = new Promise((resolve) => {
       item.resolve = resolve;
@@ -648,7 +702,7 @@ var Conversation = class {
    * one's answer. */
   async steer(delivery, conversation) {
     const turn = this.turn;
-    if (!turn?.request || turn.compacting || !this.live || !this.connection.canSteer || delivery.model || delivery.effort)
+    if (!turn?.request || turn.compacting || turn.item.answered || !this.live || !this.connection.canSteer || delivery.model || delivery.effort)
       return false;
     let prompt;
     try {
@@ -657,7 +711,7 @@ var Conversation = class {
       console.warn("antigravity-acp: could not build a steered prompt", error);
       return false;
     }
-    if (this.turn !== turn || !this.live) {
+    if (this.turn !== turn || turn.item.answered || !this.live) {
       prompt.restore();
       return false;
     }
@@ -679,7 +733,7 @@ var Conversation = class {
     turn.receipts.push(delivery);
     turn.step = "";
     delivery.acknowledged?.({ steering: true });
-    delivery.workingUntil(turn.done);
+    delivery.workingUntil(turn.item.done);
     delivery.interruptible?.(async () => this.stop());
     return true;
   }
@@ -705,7 +759,7 @@ var Conversation = class {
         );
         this.starting = void 0;
         item.resolve(result);
-        if (!result.ok && result.error) await this.agent.report(item, result.error);
+        if (!item.answered && !result.ok && result.error) await this.agent.report(item, result.error);
       }
     } finally {
       this.pumping = false;
@@ -742,6 +796,7 @@ var Conversation = class {
       this.tier
     );
     this.mode = settings.mode;
+    this.approvals = settings.approvals;
     if (item.stopped) return STOPPED;
     const before = { cursor: this.record.cursor, system: this.record.system };
     const prompt = await this.agent.kit.turnPrompt(delivery, conversation, this.cursorOption());
@@ -760,7 +815,7 @@ ${prompt.text}` : prompt.text, settings.mode);
       delivery.ignored?.();
       return { ok: true };
     }
-    const turn = new Turn(delivery);
+    const turn = new Turn(item);
     const { connection } = this;
     const fresh = this.fresh;
     this.fresh = false;
@@ -842,7 +897,8 @@ ${prompt.text}` : prompt.text, settings.mode);
       return choicesOf(option?.options).find((choice) => choice.value === option?.currentValue)?.name;
     };
     const mode = MODES.find(([id]) => id === this.mode)?.[1];
-    return [named("model"), named("thought_level") && `${named("thought_level")} thinking`, mode].filter(Boolean);
+    const approvals = asksForApproval(this.mode) ? APPROVALS.find(([id]) => id === this.approvals)?.[1] : void 0;
+    return [named("model"), named("thought_level") && `${named("thought_level")} thinking`, mode, approvals].filter(Boolean);
   }
   // --- the Antigravity session
   /** Makes the session live for this turn: reuses it, resumes it, or starts
@@ -931,14 +987,20 @@ ${prompt.text}` : prompt.text, settings.mode);
       );
     const answer = Promise.resolve(this.handler(message));
     const call = message?.method === "tools/call" ? message.params : void 0;
-    const record = this.turn?.record;
-    if (!record || !MESSAGE_TOOLS.has(call?.name)) return answer;
+    const turn = this.turn;
+    if (!turn?.item || !MESSAGE_TOOLS.has(call?.name)) return answer;
+    const delivery = turn.latest;
     return answer.then((reply) => {
       const result = reply?.result;
-      if (!reply?.error && !result?.isError) {
-        if (this.turn) this.turn.posted = true;
+      if (result && !reply.error && !result.isError) {
+        turn.updated = true;
+        turn.posted = true;
         const said = (Array.isArray(result?.content) ? result.content : []).map((part) => part?.text ?? "").join("\n");
-        record.posted(call.arguments?.text, EVENT_ID.exec(said)?.[0]);
+        turn.record?.posted(call.arguments?.text, EVENT_ID.exec(said)?.[0]);
+        if (call.arguments?.final === true && this.turn === turn && turn.latest === delivery) {
+          turn.item.answered = true;
+          turn.item.resolve({ ok: true });
+        }
       }
       return reply;
     });
@@ -982,10 +1044,10 @@ ${prompt.text}` : prompt.text, settings.mode);
     this.unsubscribe = void 0;
     const mcp = this.mcp;
     this.mcp = void 0;
-    void mcp?.close().catch(() => {
-    });
     this.agent.closed(this);
     if (!keep && !this.busy) this.agent.idle();
+    return mcp?.close().catch(() => {
+    });
   }
   /** Closes the session and its MCP server, keeping the record so the next
    * turn resumes it. */
@@ -1091,7 +1153,8 @@ ${prompt.text}` : prompt.text, settings.mode);
     clearTimeout(this.idleTimer);
     for (const item of this.queue.splice(0)) item.resolve(STOPPED);
     if (this.starting) this.starting.stopped = true;
-    this.lose();
+    this.handler = void 0;
+    return this.lose();
   }
 };
 
@@ -1115,7 +1178,10 @@ var AgentRuntime = class {
     this.connecting = void 0;
     this.standalone = /* @__PURE__ */ new Map();
     this.starting = 0;
-    this.disposed = false;
+    this.lifetime = new AbortController();
+  }
+  get disposed() {
+    return this.lifetime.signal.aborted;
   }
   /** The conversation for `key`, with the session it saved, if any. */
   async conversation(key) {
@@ -1149,9 +1215,11 @@ var AgentRuntime = class {
     if (this.connection && !this.connection.closed) return this.connection;
     this.connecting ??= (async () => {
       const cwd = await this.workspace(settings);
+      if (this.disposed) throw new Error(REMOVED);
       const connection = await AcpConnection.start(this.host, {
         cwd,
         agent: agentHandle,
+        signal: this.lifetime.signal,
         permissionMode: (sessionId) => this.modeOf(sessionId),
         onDeclined: (sessionId) => {
           for (const conversation of this.conversations.values())
@@ -1159,7 +1227,7 @@ var AgentRuntime = class {
         }
       });
       if (this.disposed) {
-        void connection.stop();
+        await connection.stop();
         throw new Error(REMOVED);
       }
       connection.onClose((reason, stopped) => {
@@ -1197,11 +1265,12 @@ var AgentRuntime = class {
       return void 0;
     }
   }
-  /** The permission mode of the session `sessionId` runs in, if known. */
+  /** The permission policy of the session `sessionId` runs in, if known. */
   modeOf(sessionId) {
     if (this.standalone.has(sessionId)) return this.standalone.get(sessionId);
     for (const conversation of this.conversations.values())
-      if (conversation.record?.sessionId === sessionId) return conversation.mode;
+      if (conversation.record?.sessionId === sessionId)
+        return conversation.mode ? { mode: conversation.mode, approvals: conversation.approvals } : void 0;
     return void 0;
   }
   /** Stops the process once nothing has a session open in it. */
@@ -1302,7 +1371,7 @@ var AgentRuntime = class {
       const system = await this.kit.systemPrompt(delivery, { scope: settings.scope, cwd, instructions: settings.instructions });
       const created = await connection.request("session/new", sessionParams(cwd, mcp, system), START_TIMEOUT_MS);
       sessionId = created.sessionId;
-      this.standalone.set(sessionId, settings.mode);
+      this.standalone.set(sessionId, { mode: settings.mode, approvals: settings.approvals });
       this.starting -= 1;
       let last = "";
       unsubscribe = connection.onSession(sessionId, (update) => {
@@ -1350,19 +1419,21 @@ var AgentRuntime = class {
       if (!this.standalone.delete(sessionId)) this.starting -= 1;
       unsubscribe?.();
       if (sessionId && connection && !connection.closed && connection.sessionCapabilities.close)
-        void connection.request("session/close", { sessionId }, CLOSE_TIMEOUT_MS).catch(() => {
+        await connection.request("session/close", { sessionId }, CLOSE_TIMEOUT_MS).catch(() => {
         });
-      void mcp?.close().catch(() => {
+      await mcp?.close().catch(() => {
       });
       this.idle();
     }
   }
   /** The agent was removed here, or the plugin is unloading. */
-  dispose() {
-    this.disposed = true;
-    for (const conversation of this.conversations.values()) conversation.dispose();
-    void this.connection?.stop();
+  async dispose() {
+    this.lifetime.abort();
+    const connection = this.connection;
+    const closing = [...this.conversations.values()].map((conversation) => conversation.dispose());
     this.connection = void 0;
+    await Promise.all([...closing, connection?.stop(), this.connecting?.catch(() => {
+    })]);
   }
 };
 
@@ -1991,14 +2062,17 @@ var Runtime = class {
   }
   // --- turns
   async run(delivery) {
+    if (delivery.agent.protection) throw new Error(PROTECTION_UNAVAILABLE);
     const settings = readConfig(delivery.config);
     const conversation = await this.kit.conversation(delivery, settings.scope);
+    delivery.signal?.throwIfAborted();
     if (!conversation) return delivery.ignored?.();
     const agent = this.agent(delivery.agent.key);
     const target = await agent.conversation(conversation.key);
     await target.deliver(delivery, conversation, settings);
   }
-  runOnce(turn) {
+  async runOnce(turn) {
+    if (turn.delivery.agent.protection) return { ok: false, error: PROTECTION_UNAVAILABLE };
     return this.agent(turn.delivery.agent.key).runOnce(turn);
   }
   // --- session controls
@@ -2110,11 +2184,14 @@ var Runtime = class {
     const running = new Set(
       this.agentsService.snapshot().running.filter((agent) => agent.type === this.typeKey).map((agent) => agent.key)
     );
-    for (const [key, agent] of this.agents) {
-      if (running.has(key)) continue;
-      this.agents.delete(key);
-      agent.dispose();
-    }
+    for (const key of this.agents.keys()) if (!running.has(key)) void this.retire(key);
+  }
+  async retire(key) {
+    const agent = this.agents.get(key);
+    if (!agent) return;
+    this.agents.delete(key);
+    await agent.dispose();
+    this.notify();
   }
   dispose() {
     void this.transcripts.flush();
@@ -2868,9 +2945,11 @@ var LABELS = {
   instructions: "Instructions",
   workspace: "Workspace",
   scope: "Sessions",
-  mode: "Permissions"
+  mode: "Permissions",
+  approvals: "Permission requests"
 };
-var shown = (key, value) => key === "scope" ? SCOPES.find(([id]) => id === value)?.[1] : key === "mode" ? MODES.find(([id]) => id === value)?.[1] : value || (key === "instructions" ? "No instructions" : "Default");
+var choices = { scope: SCOPES, mode: MODES, approvals: APPROVALS };
+var shown = (key, value) => choices[key]?.find(([id]) => id === value)?.[1] || value || (key === "instructions" ? "No instructions" : "Default");
 function useDraft(saved) {
   const [state, setState] = useState({ draft: saved, latest: saved, conflicts: [] });
   const opened = useRef(saved);
@@ -2952,7 +3031,7 @@ function SettingsTab({ agent, save, settingsHost, settingsSection, settingsConte
         onChange: (instructions) => setDraft({ ...draft, instructions })
       }
     ))),
-    settingsSection !== "identity" && /* @__PURE__ */ h(Fragment, null, ["workspace", "scope", "mode"].filter((field) => conflicts.includes(field)).map((field) => /* @__PURE__ */ h(Conflict, { key: field, field, latest, draft, resolve, disabled: saving })), /* @__PURE__ */ h("div", { style: stack("var(--space-2)") }, /* @__PURE__ */ h(Field, { label: "Workspace", description: "The folder Antigravity works in. Use ~/ for your home folder." }, (control) => /* @__PURE__ */ h(
+    settingsSection !== "identity" && /* @__PURE__ */ h(Fragment, null, ["workspace", "scope", "mode", "approvals"].filter((field) => conflicts.includes(field)).map((field) => /* @__PURE__ */ h(Conflict, { key: field, field, latest, draft, resolve, disabled: saving })), /* @__PURE__ */ h("div", { style: stack("var(--space-2)") }, /* @__PURE__ */ h(Field, { label: "Workspace", description: "The folder Antigravity works in. Use ~/ for your home folder." }, (control) => /* @__PURE__ */ h(
       Input,
       {
         ...control,
@@ -2979,6 +3058,16 @@ function SettingsTab({ agent, save, settingsHost, settingsSection, settingsConte
         value: draft.mode,
         options: MODES.map(([value, label, description]) => ({ value, label, description })),
         onValueChange: (mode) => setDraft({ ...draft, mode })
+      }
+    ), asksForApproval(draft.mode) && /* @__PURE__ */ h(
+      Select,
+      {
+        label: "Permission requests",
+        description: "Applies only when Antigravity asks Buzz for permission. Each approval is valid once.",
+        variant: "preference",
+        value: draft.approvals,
+        options: APPROVALS.map(([value, label, description]) => ({ value, label, description })),
+        onValueChange: (approvals) => setDraft({ ...draft, approvals })
       }
     )),
     /* @__PURE__ */ h(SaveButton, { form, saving, visible: changed, disabled: conflicts.length > 0 || unavailable }),
@@ -3059,6 +3148,8 @@ function apply(ctx) {
     usage: (agent, options) => runtime.usage.read(agent.key, options),
     models: (agent) => runtime.models(agent),
     // Running
+    protectionUnavailable: PROTECTION_UNAVAILABLE,
+    retire: (key) => runtime.retire(key),
     resumes: true,
     sessionControls: {
       scope: runtime.scope,

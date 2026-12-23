@@ -61,7 +61,7 @@ Neon, Carbon and Argon, and run like Buzz's own Claude and Codex agents.
 | **Instructions** | What the agent does. Added to Antigravity's own system prompt. |
 | **Workspace** | The folder Antigravity works in. Default `~/.buzz`. |
 | **Sessions** | One Antigravity session per thread, or per channel. |
-| **Permissions** | *Bypass* runs every tool without asking (default). *Auto* lets Antigravity decide what needs care. *Plan* only posts a plan and changes nothing. |
+| **Permissions** | *Auto* (default) and *Accept edits* let Antigravity decide what needs approval, answered by **Permission requests** (*Allow Buzz tools only* by default, or *Allow everything*). *Bypass* runs every tool without asking. *Plan* only posts a plan and changes nothing. |
 
 ## Troubleshooting
 

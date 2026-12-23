@@ -1,17 +1,19 @@
 // An agent's settings: how they are read, which of them sync, and which of
 // them shape a session.
-import { MODES } from "./constants.js";
+import { APPROVALS, asksForApproval, MODES } from "./constants.js";
 
 export const DEFAULTS = Object.freeze({
   model: "",
   effort: "",
-  mode: "bypassPermissions",
+  mode: "auto",
+  approvals: "buzz",
   instructions: "",
   workspace: "~/.buzz",
   scope: "thread",
 });
 
 const MODE_IDS = MODES.map(([id]) => id);
+const APPROVAL_IDS = APPROVALS.map(([id]) => id);
 
 /** An agent's saved config with every field present and valid. */
 export function readConfig(value) {
@@ -21,6 +23,7 @@ export function readConfig(value) {
     model: text("model").trim(),
     effort: text("effort").trim(),
     mode: MODE_IDS.includes(raw.mode) ? raw.mode : DEFAULTS.mode,
+    approvals: APPROVAL_IDS.includes(raw.approvals) ? raw.approvals : DEFAULTS.approvals,
     instructions: text("instructions"),
     workspace: text("workspace").trim() || DEFAULTS.workspace,
     scope: raw.scope === "channel" ? "channel" : "thread",
@@ -35,6 +38,7 @@ export const SYNCED_SCHEMA = Object.freeze({
   effort: "string",
   scope: ["thread", "channel"],
   mode: MODE_IDS,
+  approvals: APPROVAL_IDS,
 });
 
 /** A config with its synced fields taken from `settings`. A field they leave
@@ -87,11 +91,15 @@ export const adopt = (carried, config) => ({
 /** The rows a change of harness lists, with the same ids and keys as Buzz's
  * own harnesses so an unchanged choice is not listed. */
 export function describeMigration(saved) {
-  const { model, effort, scope, mode } = readConfig(saved);
+  const { model, effort, scope, mode, approvals } = readConfig(saved);
   return [
     { id: "model", label: "Model", isOverride: Boolean(model) },
     { id: "thinking", label: "Thinking", isOverride: Boolean(effort) },
     { id: "sessions", label: "Sessions", isOverride: scope !== DEFAULTS.scope, unchangedKey: scope },
-    { id: "permissions", label: "Permissions", isOverride: mode !== DEFAULTS.mode },
+    {
+      id: "permissions",
+      label: "Permissions",
+      isOverride: mode !== DEFAULTS.mode || (asksForApproval(mode) && approvals !== DEFAULTS.approvals),
+    },
   ];
 }

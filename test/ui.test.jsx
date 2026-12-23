@@ -213,6 +213,38 @@ describe("SettingsTab", () => {
     await render(<SettingsTab agent={agentWith(readConfig({}))} save={async () => {}} settingsSection="runtime" />);
     expect(container.querySelector('button[type="submit"]')).toBeNull();
   });
+
+  it("defaults new agents to Auto + Allow Buzz tools only, and hides Permission requests in Bypass and Plan", async () => {
+    services();
+    const save = vi.fn(async () => {});
+    await render(<SettingsTab agent={agentWith(readConfig({}))} save={save} settingsSection="runtime" />);
+    await settle();
+    expect(named("Permissions").textContent).toContain("Auto");
+    const approvals = named("Permission requests");
+    expect(approvals).toBeDefined();
+    expect(approvals.textContent).toContain("Allow Buzz tools only");
+    // Switching to Bypass permissions hides Permission requests.
+    await act(async () => named("Permissions").click());
+    await settle();
+    await act(async () =>
+      [...container.querySelectorAll('[role="option"]')].find((option) => option.getAttribute("aria-label") === "Bypass permissions").click(),
+    );
+    await settle();
+    expect(named("Permission requests")).toBeUndefined();
+    // Switching back to Auto shows Permission requests again and saves opt-in.
+    await act(async () => named("Permissions").click());
+    await settle();
+    await act(async () => [...container.querySelectorAll('[role="option"]')].find((option) => option.getAttribute("aria-label") === "Auto").click());
+    await settle();
+    await act(async () => named("Permission requests").click());
+    await settle();
+    await act(async () =>
+      [...container.querySelectorAll('[role="option"]')].find((option) => option.getAttribute("aria-label") === "Allow everything").click(),
+    );
+    await settle();
+    await act(async () => container.querySelector('button[type="submit"]').click());
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ mode: "auto", approvals: "all" }), { base: { settings: "rev1" } });
+  });
 });
 
 describe("New agent", () => {

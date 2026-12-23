@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.2.0
+
+- New agents use Auto. When Antigravity asks for permission in Auto or
+  Accept edits, Buzz allows only Buzz tools by default. Choose **Allow
+  everything** to approve other requests once. Saved Bypass and Plan modes
+  keep their behavior. These choices only cover requests the CLI sends to Buzz.
+- Large prompts travel in order, including emoji at chunk boundaries. A
+  single CLI response over 8 MiB stops the process with an error.
+- A confirmed final post ends the Buzz working indicator while the CLI
+  finishes recording usage. Follow-ups start a fresh turn in the same session.
+- Buzz can stop active Antigravity sessions when it retires an agent.
+  Protected runs are unavailable because the CLI cannot enforce Buzz protection.
+- Both the repository root and the original `plugin/` path work for installation.
+
 ## 2.1.5
 
 - **A clear error when the sign-in falls back to the free plan.** agy keeps one

@@ -64,6 +64,10 @@ export const toolNameOf = (call) => (typeof call?.name === "string" && call.name
  * an MCP tool by its server and tool. */
 export function buzzToolOf(call) {
   const name = toolNameOf(call) ?? "";
+  if (name === "call_mcp_tool") {
+    const input = call.rawInput ?? call.args;
+    return input?.ServerName === "buzz" && typeof input.ToolName === "string" ? input.ToolName : undefined;
+  }
   const named = /^(?:mcp[_:]+)?buzz(?:__|_|\/|:|\.)(\w+)$/.exec(name)?.[1];
   if (named) return named;
   const mcp = call?._meta?.antigravity?.mcp ?? call?.rawInput?.__mcp;
@@ -99,22 +103,18 @@ export function stepOf(update) {
   }
 }
 
-/** The answer to `session/request_permission`. Buzz has no one to ask in the
- * middle of a turn, so the agent's permission mode, the owner's choice,
- * decides: in Plan, anything that would change something is declined, so
- * the plan stands and nothing changes; otherwise each tool is allowed once,
- * never "always", which would write a lasting rule into the person's own
- * Antigravity settings. A prompt with no such option is cancelled. */
-export function permissionAnswer(params, mode) {
-  const options = (Array.isArray(params?.options) ? params.options : []).filter(
-    (option) => typeof option?.optionId === "string",
-  );
-  const select = (option) =>
-    option ? { outcome: { outcome: "selected", optionId: option.optionId } } : { outcome: { outcome: "cancelled" } };
+/** Only select one-time answers. "Always" would change the user's CLI settings. */
+export function permissionAnswer(params, { mode, approvals } = {}) {
   const call = params?.toolCall;
-  if (mode === "plan" && !buzzToolOf(call) && CHANGES.has(call?.kind))
-    return select(options.find((option) => String(option.kind).startsWith("reject")));
-  return select(options.find((option) => option.kind === "allow_once"));
+  const allow = buzzToolOf(call) || (mode === "plan"
+    ? !CHANGES.has(call?.kind)
+    : mode === "bypassPermissions" || approvals === "all");
+  const kind = allow ? "allow_once" : "reject_once";
+  const options = Array.isArray(params?.options) ? params.options : [];
+  const choice = options.find((option) => option?.kind === kind && typeof option.optionId === "string");
+  return choice
+    ? { outcome: { outcome: "selected", optionId: choice.optionId } }
+    : { outcome: { outcome: "cancelled" } };
 }
 
 /** Every choice of a select config option, groups flattened. */

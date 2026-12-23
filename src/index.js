@@ -5,7 +5,7 @@
 //
 // This file only says what the plugin gives Buzz. How agents run is in
 // runtime/, how Antigravity CLI is spoken to in acp/, the views in ui/.
-import { HANDOVER_MS, PLUGIN_ID, SKILL_FOLDERS, TITLE, TYPE_ID } from "./constants.js";
+import { HANDOVER_MS, PLUGIN_ID, PROTECTION_UNAVAILABLE, SKILL_FOLDERS, TITLE, TYPE_ID } from "./constants.js";
 import {
   adopt,
   carry,
@@ -108,6 +108,8 @@ export function apply(ctx) {
     models: (agent) => runtime.models(agent),
 
     // Running
+    protectionUnavailable: PROTECTION_UNAVAILABLE,
+    retire: (key) => runtime.retire(key),
     resumes: true,
     sessionControls: {
       scope: runtime.scope,

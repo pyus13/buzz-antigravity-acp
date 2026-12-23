@@ -48,12 +48,13 @@ export function fakeAgy(script = {}) {
           return;
         }
         if (!message.method) return;
-        try {
-          const result = await handle(message.method, message.params ?? {}, { emit });
-          if (result !== undefined) emit({ jsonrpc: "2.0", id: message.id, result });
-        } catch (error) {
-          emit({ jsonrpc: "2.0", id: message.id, error: { code: error.code ?? -32000, message: error.message } });
-        }
+        // Writing to stdin completes before the CLI answers a long prompt.
+        void handle(message.method, message.params ?? {}, { emit }).then(
+          (result) => {
+            if (result !== undefined) emit({ jsonrpc: "2.0", id: message.id, result });
+          },
+          (error) => emit({ jsonrpc: "2.0", id: message.id, error: { code: error.code ?? -32000, message: error.message } }),
+        );
       },
     };
     const emit = (message) => setTimeout(() => spawnOptions.onStdout?.(`${JSON.stringify(message)}\n`), 0);

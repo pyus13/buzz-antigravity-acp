@@ -2,7 +2,7 @@
 // Model, Thinking, Instructions) and Settings (Workspace, Sessions,
 // Permissions, then Buzz's own rows).
 import { errorText } from "../acp/protocol.js";
-import { MODES, SCOPES } from "../constants.js";
+import { APPROVALS, asksForApproval, MODES, SCOPES } from "../constants.js";
 import { readConfig } from "../config.js";
 import { AgentInstructions, Button, Field, Input, row, SaveButton, SettingsGroup, stack } from "./controls.jsx";
 import { ModelSelect, ThinkingSelect, useCatalog } from "./models.jsx";
@@ -18,13 +18,11 @@ const LABELS = {
   workspace: "Workspace",
   scope: "Sessions",
   mode: "Permissions",
+  approvals: "Permission requests",
 };
+const choices = { scope: SCOPES, mode: MODES, approvals: APPROVALS };
 const shown = (key, value) =>
-  key === "scope"
-    ? SCOPES.find(([id]) => id === value)?.[1]
-    : key === "mode"
-      ? MODES.find(([id]) => id === value)?.[1]
-      : value || (key === "instructions" ? "No instructions" : "Default");
+  choices[key]?.find(([id]) => id === value)?.[1] || value || (key === "instructions" ? "No instructions" : "Default");
 
 /** A draft of the agent's settings that follows saves made elsewhere, as
  * Buzz's own harnesses' do: a field not edited here takes the newly saved value,
@@ -174,7 +172,7 @@ export function SettingsTab({ agent, save, settingsHost, settingsSection, settin
       )}
       {settingsSection !== "identity" && (
         <>
-          {["workspace", "scope", "mode"].filter((field) => conflicts.includes(field)).map((field) => (
+          {["workspace", "scope", "mode", "approvals"].filter((field) => conflicts.includes(field)).map((field) => (
             <Conflict key={field} field={field} latest={latest} draft={draft} resolve={resolve} disabled={saving} />
           ))}
           <div style={stack("var(--space-2)")}>
@@ -205,6 +203,16 @@ export function SettingsTab({ agent, save, settingsHost, settingsSection, settin
             options={MODES.map(([value, label, description]) => ({ value, label, description }))}
             onValueChange={(mode) => setDraft({ ...draft, mode })}
           />
+          {asksForApproval(draft.mode) && (
+            <Select
+              label="Permission requests"
+              description="Applies only when Antigravity asks Buzz for permission. Each approval is valid once."
+              variant="preference"
+              value={draft.approvals}
+              options={APPROVALS.map(([value, label, description]) => ({ value, label, description }))}
+              onValueChange={(approvals) => setDraft({ ...draft, approvals })}
+            />
+          )}
         </>
       )}
       <SaveButton form={form} saving={saving} visible={changed} disabled={conflicts.length > 0 || unavailable} />
